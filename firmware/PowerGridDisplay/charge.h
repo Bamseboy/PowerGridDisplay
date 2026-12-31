@@ -2,6 +2,8 @@
 #pragma once
 #include "model.h"
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 static const int CHARGE_FROM = 19, CHARGE_TO = 6, CHARGE_HOURS = 5;   // klockslag och antal hela timmar
 static const int FALLBACK_FROM = 1, FALLBACK_TO = 6;                  // används om priserna saknas
@@ -22,6 +24,21 @@ time_t chargeNextOn(const ChargeState &c, time_t now);                // 0 om in
 void   chargeTick(ChargeState &c, const Slot *s, int n, time_t now);
 bool   chargeWant(const ChargeState &c, time_t now);
 void   chargeManual(ChargeState &c, bool on, time_t now);
+
+// Effekten i watt ur /status från en Shelly EM, summan av mätkanalerna. false om den inte mäter.
+inline bool parsePower(const char *json, float &watt) {
+  const char *p = strstr(json, "\"emeters\":[");
+  const char *end = p ? strchr(p, ']') : nullptr;
+  if (!end) return false;
+  float sum = 0; int n = 0;
+  while ((p = strstr(p, "\"power\":")) && p < end) {
+    p += 8;
+    float w = strtof(p, nullptr);
+    sum += w < 0 ? -w : w; n++;                   // en bakvänd strömklämma ger minustecken
+  }
+  if (n) watt = sum;
+  return n > 0;
+}
 
 static const int TIMER_MAX = 4 * 3600;   // längre timer än så skickas inte, den förnyas i stället i god tid
 

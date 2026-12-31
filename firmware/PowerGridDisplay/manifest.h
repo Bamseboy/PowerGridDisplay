@@ -14,6 +14,14 @@ inline bool isAppImage(const uint8_t *p, size_t n) {
   return n >= 36 && p[0] == 0xE9 && p[12] == 13 && !memcmp(p + 32, MARK, 4);   // 13 = ESP32-C6
 }
 
+// Testversioner får bara hämtas från grenar i det egna repot. Commit-nummer och pull-förfrågningar
+// släpps inte igenom, eftersom GitHub även visar andras kopior av repot under dem.
+inline bool isTestBranch(const char *s) {
+  size_t n = strlen(s);
+  return !strcmp(s, "main") || (n > 7 && n < 80 && !strncmp(s, "claude/", 7) && !strstr(s, "..") &&
+         strspn(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./") == n);
+}
+
 inline const char *jsonValue(const char *json, const char *key) {
   const char *p = strstr(json, key);
   if (!p) return nullptr;

@@ -51,9 +51,17 @@ På `http://elpris.local` kan du ladda upp en programfil direkt, utan att gå vi
 curl -H "X-Kod: 12345678" -F "fil=@PowerGridDisplay.ino.bin" http://elpris.local/upload
 ```
 
+En version som ligger i `release/` på en gren i repot (`main` eller `claude/…`) kan displayen hämta själv, utan kod:
+
+```
+curl -X POST -H "X-Elpris: 1" "http://elpris.local/install?gren=claude/min-gren"
+```
+
+Alla på hemmanätet kan skicka det anropet, men bara för att lägga in något som redan finns i repot. Nyss pushade filer kan dröja några minuter hos GitHub.
+
 Använd programfilen (`PowerGridDisplay.ino.bin` eller `release/firmware-v….bin`), inte USB-filen `PowerGridDisplay.bin`. Har bygget lägre `FW_VERSION` än den publicerade versionen ersätts det på natten, om automatisk uppdatering är på. Ett uppladdat bygge behöver nå GitHub en gång innan det startas om, annars går displayen tillbaka till det förra.
 
-Den som kan pusha till `main` bestämmer alltså vad som körs på displayen.
+Den som kan pusha till repot bestämmer alltså vad som körs på displayen.
 
 För att publicera en ny version: höj `FW_VERSION` i `version.h`, kör `tools/publicera.sh` och pusha till `main`.
 
@@ -66,6 +74,7 @@ Displayen styr en Shelly som slår på och av laddaren. Den laddar de 5 billigas
 
 - **Knappen**: en manuell start gäller tills nästa laddpass tar slut, eller till kl. 06 om inget pass är kvar. Ett manuellt stopp gäller resten av passet.
 - **Shelly-appen**: en start därifrån räknas som en manuell start. Ett stopp under ett pass ångras av displayen, så använd knappen till det.
+- **Effekten** visas under PÅ/AV om Shellyn är en EM. Det är summan av dess mätkanaler.
 - **Planen** görs när morgondagens priser har kommit, och sparas så att den klarar en omstart. Saknas priserna laddar den kl. 01–06.
 - **Om displayen slutar fungera** stänger Shellyn av själv en minut efter passets slut, med sin inbyggda timer. Den startar däremot inte nästa pass. Timern är högst 4 timmar och förnyas under tiden, så ett längre pass kan ta slut i förtid.
 - Shellyn får inte kräva lösenord, och det är alltid kanal 0 som styrs.

@@ -193,6 +193,12 @@ static Shelly shellyRelay(const char *ip, const char *path, bool &on, int &code)
   on = b.indexOf("\"ison\":true") >= 0;
   return on || b.indexOf("\"ison\":false") >= 0 ? Shelly::Ok : Shelly::NoContact;
 }
+static void shellyPower(const char *ip, Charger &c) {
+  static int misses;
+  String b;
+  if (shellyGet(ip, "/status", b) == 200) { misses = 0; c.hasPower = parsePower(b.c_str(), c.watt); }
+  else if (++misses >= 4) c.hasPower = false;     // visa hellre inget än gamla värden
+}
 static bool shellySchedule(const char *ip) {
   String b;
   if (shellyGet(ip, "/rpc/Schedule.List", b) == 200) return b.indexOf("\"enable\":true") >= 0 && b.indexOf("\"Switch.") >= 0;
@@ -225,6 +231,7 @@ static void pollCharger() {
   Shelly r = ctl.step([&](const char *path, bool &on) { return shellyRelay(ip, path, on, c.code); }, c, autoOn, now);
   c.link = ctl.settle(r, c.link);
   next = millis() + ctl.waitMs();
+  if (r == Shelly::Ok) shellyPower(ip, c);
   if (r == Shelly::Ok && (int32_t)(millis() - nextSchedule) >= 0) {
     c.schedule = shellySchedule(ip);
     nextSchedule = millis() + (c.schedule ? 60000 : 600000);
@@ -237,10 +244,10 @@ static void pollCharger() {
 // ---------- uppdatering via wifi ----------
 static void setOta(Ota s) { Lock l; M.ota = s; }
 
-static void install(const Manifest &m) {
+static void install(const Manifest &m, const char *branch = "main") {
   setOta(Ota::Installing);
   prefs.putInt("tried", m.version);               // en version som inte klarar sig provas inte om automatiskt
-  if (otaInstall(m, [](int pct) { Lock l; M.otaPct = pct; })) { delay(300); ESP.restart(); }
+  if (otaInstall(m, [](int pct) { Lock l; M.otaPct = pct; }, branch)) { delay(300); ESP.restart(); }
   prefs.remove("tried");                          // avbruten hämtning räknas inte som försök
   setOta(Ota::Failed);
 }
@@ -382,6 +389,24 @@ static void uploadDone() {
   if (!upError) { restartSoon = true; restartAt = millis() + 1000; }
 }
 
+// ---------- testversioner från repot ----------
+// curl -X POST -H "X-Elpris: 1" "http://elpris.local/install?gren=claude/..."
+// Behöver ingen kod, eftersom filen alltid hämtas från projektets eget repo. Kravet på ett eget
+// huvudfält och inget Origin gör att webbsidor inte kan skicka anropet från din webbläsare.
+static Manifest testM;
+static char testBranch[80];
+static uint32_t testAt;
+
+static void installTest() {
+  String g = web.arg("gren");
+  if (web.header("X-Elpris") != "1" || web.header("Origin").length()) { web.send(403, "text/plain", "Nej"); return; }
+  if (!isTestBranch(g.c_str())) { web.send(400, "text/plain; charset=utf-8", "Okänd gren."); return; }
+  if (otaCheck(testM, g.c_str()) == OtaCheck::Failed) { web.send(502, "text/plain; charset=utf-8", "Hittar ingen version där."); return; }
+  strlcpy(testBranch, g.c_str(), sizeof testBranch);
+  testAt = millis() + 500;                        // svaret hinner fram först
+  web.send(200, "text/plain; charset=utf-8", String("Installerar version ") + testM.version + ".");
+}
+
 // ---------- wifi ----------
 static bool portalOpen;
 static void openPortal() {
@@ -416,12 +441,13 @@ static void task(void *) {
   web.on("/", HTTP_GET, page);
   web.on("/save", HTTP_POST, save);
   web.on("/upload", HTTP_POST, uploadDone, uploadPart);
+  web.on("/install", HTTP_POST, installTest);
   web.onNotFound([] {                             // får mobilen att öppna sidan själv
     if (portalOpen) { web.sendHeader("Location", "http://192.168.4.1/"); web.send(302, "text/plain", ""); }
     else web.send(404, "text/plain", "");
   });
-  const char *hdr[] = {"Origin", "X-Kod"};
-  web.collectHeaders(hdr, 2);
+  const char *hdr[] = {"Origin", "X-Kod", "X-Elpris"};
+  web.collectHeaders(hdr, 3);
   web.begin();
 
   uint32_t offlineSince = millis(), lastTry = millis();
@@ -448,6 +474,7 @@ static void task(void *) {
     if (up) pollCharger();
     if (up) pollSigen();
     if (up && haveTime()) pollOta();
+    if (up && testBranch[0] && (int32_t)(millis() - testAt) > 0) { install(testM, testBranch); testBranch[0] = 0; }
     if (restartSoon && (int32_t)(millis() - restartAt) > 0) ESP.restart();
     delay(10);
   }

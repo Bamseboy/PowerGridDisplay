@@ -47,6 +47,8 @@ struct Charger {
   Shelly link = Shelly::Waiting;
   int    code = 0;             // HTTP-kod från senaste anropet, <0 = anslutningsfel
   bool   on = false;           // vad Shellyn svarade senast
+  bool   hasPower = false;     // Shellyn mäter effekt
+  float  watt = 0;
   bool   schedule = false;     // Shellyns eget schema är på och skulle krocka
   ChargeState st;
 };

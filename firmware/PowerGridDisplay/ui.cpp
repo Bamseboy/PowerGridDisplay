@@ -195,7 +195,7 @@ static void select(lv_obj_t *b, bool on) {
 }
 
 // ---------- sida 2: elbilen ----------
-static lv_obj_t *eMode, *eBig, *eSub, *eStat, *eEmpty, *eBtn, *eStatus;
+static lv_obj_t *eMode, *eBig, *ePower, *eSub, *eStat, *eEmpty, *eBtn, *eStatus;
 
 static bool charging() {        // det läge knappen utgår från: det valda, även innan Shellyn hunnit svara
   const Charger &c = M.charger;
@@ -207,8 +207,9 @@ static void buildCar(lv_obj_t *t) {
   box(t, 0, 0, W, 132, LIGHT);
   text(t, 16, 22, 80, &font_r13, INK, LV_TEXT_ALIGN_LEFT, "ELBILEN");
   eMode = text(t, 76, 23, 80, &font_b12, BLUE, LV_TEXT_ALIGN_RIGHT);
-  eBig = text(t, 0, 48, W, &font_b44, INK, LV_TEXT_ALIGN_CENTER);
-  eSub = text(t, 0, 106, W, &font_r13, MUTED_ON_LIGHT, LV_TEXT_ALIGN_CENTER);
+  eBig = text(t, 0, 36, W, &font_b44, INK, LV_TEXT_ALIGN_CENTER);
+  ePower = text(t, 0, 86, W, &font_b18, BLUE, LV_TEXT_ALIGN_CENTER);
+  eSub = text(t, 0, 109, W, &font_r13, MUTED_ON_LIGHT, LV_TEXT_ALIGN_CENTER);
   text(t, 16, 138, 150, &font_b12, CYAN, LV_TEXT_ALIGN_LEFT, "LADDAR I NATT");
   makeChart(cNight, t, 153, 74);
   eEmpty = text(t, 8, 172, W - 16, &font_r13, MUTED, LV_TEXT_ALIGN_CENTER);
@@ -223,6 +224,11 @@ static void updateCar() {
   bool aut = have && M.cfg.chargeAuto && clock, want = charging();
   setText(eMode, !have || !clock ? "" : aut && !c.st.manual ? "AUTO" : "MANUELL");
   setText(eBig, !ok ? "–" : c.on ? "PÅ" : "AV");
+
+  if (!ok || !c.hasPower || (!c.on && c.watt < 50)) b[0] = 0;
+  else if (c.watt < 100) snprintf(b, sizeof b, "%d W", (int)lroundf(c.watt));
+  else snprintf(b, sizeof b, "%s kW", num(n, sizeof n, c.watt / 1000, 1));
+  setText(ePower, b);
 
   time_t next = aut ? chargeNextOn(c.st, NOW) : 0;
   b[0] = 0;

@@ -7,7 +7,7 @@
 #include <esp_ota_ops.h>
 #include <mbedtls/sha256.h>
 
-#define RELEASE_URL "https://raw.githubusercontent.com/Bamseboy/PowerGridDisplay/main/release/"
+#define RELEASE_URL "https://raw.githubusercontent.com/Bamseboy/PowerGridDisplay/"
 
 extern const uint8_t CA_START[] asm("_binary_x509_crt_bundle_start");
 extern const uint8_t CA_END[] asm("_binary_x509_crt_bundle_end");
@@ -28,16 +28,18 @@ static bool open(HTTPClient &http, NetworkClientSecure &tls, const char *url) {
   return code == 200;
 }
 
-OtaCheck otaCheck(Manifest &m) {
+OtaCheck otaCheck(Manifest &m, const char *branch) {
+  char url[192];
+  snprintf(url, sizeof url, RELEASE_URL "%s/release/version.json", branch);
   NetworkClientSecure tls; HTTPClient http;
-  if (!open(http, tls, RELEASE_URL "version.json") || http.getSize() > 1024) return OtaCheck::Failed;
+  if (!open(http, tls, url) || http.getSize() > 1024) return OtaCheck::Failed;
   if (!parseManifest(http.getString().c_str(), m)) return OtaCheck::Failed;
   return m.version > FW_VERSION ? OtaCheck::Newer : OtaCheck::Current;
 }
 
-bool otaInstall(const Manifest &m, void (*progress)(int)) {
-  char url[128];
-  snprintf(url, sizeof url, RELEASE_URL "firmware-v%d.bin", m.version);
+bool otaInstall(const Manifest &m, void (*progress)(int), const char *branch) {
+  char url[192];
+  snprintf(url, sizeof url, RELEASE_URL "%s/release/firmware-v%d.bin", branch, m.version);
   NetworkClientSecure tls; HTTPClient http;
   if (!open(http, tls, url) || http.getSize() != (int)m.size) return false;
   if (!Update.begin(m.size)) return false;
