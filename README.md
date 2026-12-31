@@ -5,9 +5,10 @@ Elprisdisplay för Waveshare ESP32-C6-Touch-LCD-1.47. Svep i sidled mellan sidor
 ![Skärmarna, ritade i simulatorn med påhittade värden](docs/skarmar.png)
 
 1. **Elpris nu**: spotpris per kvart, nästa 12 timmar och de billigaste 2 timmarna i följd
-2. **Sol och batteri**: solel, laddnivå, husets förbrukning och köpt eller såld el (Sigenergy)
-3. **Idag och imorgon**: timpriser med min, medel och max. Morgondagen kommer tidigast kl. 13
-4. **Inställningar**: elområde SE1–SE4, moms, ljusstyrka och uppdatering
+2. **Elbilen**: laddarens läge, nattens valda timmar och en knapp för att starta eller stoppa
+3. **Sol och batteri**: solel, laddnivå, husets förbrukning och köpt eller såld el (Sigenergy)
+4. **Idag och imorgon**: timpriser med min, medel och max. Morgondagen kommer tidigast kl. 13
+5. **Inställningar**: elområde SE1–SE4, moms, ljusstyrka och uppdatering
 
 Efter en minut utan beröring går displayen tillbaka till sida 1.
 
@@ -36,7 +37,7 @@ Första raden behövs eftersom displayen efter en uppdatering via wifi kan köra
 
 ## Uppdatering via wifi
 
-Från version 2 letar displayen själv efter nya versioner i `release/` på `main`, var sjätte timme. Nya versioner installeras mellan kl. 03 och 05. Det går att stänga av på inställningssidan. Knappen på displayens sida 4 söker eller installerar direkt.
+Från version 2 letar displayen själv efter nya versioner i `release/` på `main`, var sjätte timme. Nya versioner installeras mellan kl. 03 och 05. Det går att stänga av på inställningssidan. Knappen på displayens sida 5 söker eller installerar direkt.
 
 - Filen hämtas över HTTPS och används bara om kontrollsumman (SHA-256) stämmer.
 - Startar en ny version om innan den har nått repot, till exempel för att den kraschar, går displayen tillbaka till den förra.
@@ -44,7 +45,7 @@ Från version 2 letar displayen själv efter nya versioner i `release/` på `mai
 
 ## Testa egna byggen
 
-På `http://elpris.local` kan du ladda upp en programfil direkt, utan att gå via GitHub. Koden står längst ner på displayens sida 4, och webbläsaren minns den. Från en terminal:
+På `http://elpris.local` kan du ladda upp en programfil direkt, utan att gå via GitHub. Koden står längst ner på displayens sida 5, och webbläsaren minns den. Från en terminal:
 
 ```
 curl -H "X-Kod: 12345678" -F "fil=@PowerGridDisplay.ino.bin" http://elpris.local/upload
@@ -55,6 +56,19 @@ Använd programfilen (`PowerGridDisplay.ino.bin` eller `release/firmware-v….bi
 Den som kan pusha till `main` bestämmer alltså vad som körs på displayen.
 
 För att publicera en ny version: höj `FW_VERSION` i `version.h`, kör `tools/publicera.sh` och pusha till `main`.
+
+## Ladda elbilen på nattens billigaste timmar
+
+Displayen styr en Shelly som slår på och av laddaren. Den laddar de 5 billigaste hela timmarna mellan kl. 19 och 06, och de behöver inte ligga i följd. Övrig tid är Shellyn av.
+
+1. Ge Shellyn en fast IP-adress i routern och stäng av dess eget schema.
+2. Skriv in adressen på `http://elpris.local`. Där går det också att stänga av automatiken, så att bara knappen styr.
+
+- **Knappen**: en manuell start gäller tills nästa laddpass tar slut, eller till kl. 06 om inget pass är kvar. Ett manuellt stopp gäller resten av passet.
+- **Shelly-appen**: en start därifrån räknas som en manuell start. Ett stopp under ett pass ångras av displayen, så använd knappen till det.
+- **Planen** görs när morgondagens priser har kommit, och sparas så att den klarar en omstart. Saknas priserna laddar den kl. 01–06.
+- **Om displayen slutar fungera** stänger Shellyn av själv en minut efter passets slut, med sin inbyggda timer. Den startar däremot inte nästa pass.
+- Shellyn får inte kräva lösenord, och det är alltid kanal 0 som styrs.
 
 ## Koppla till Sigenergy
 
@@ -80,5 +94,6 @@ I Arduino IDE: esp32-paketet 3.3.13, biblioteket lvgl 8.4.0, kortet *ESP32C6 Dev
 
 - Priser: [elprisetjustnu.se](https://www.elprisetjustnu.se/elpris-api), exklusive moms, avgifter och skatt
 - Skärmens stift och startsekvens: [Waveshare](https://docs.waveshare.com/ESP32-C6-Touch-LCD-1.47)
+- Shelly: [/relay/0](https://shelly-api-docs.shelly.cloud/gen2/ComponentsAndServices/Switch/), som finns i alla generationer
 - Register: Sigenergy Modbus Protocol V2.10, via [Sigenergy-Local-Modbus](https://github.com/TypQxQ/Sigenergy-Local-Modbus)
 - Typsnitt: Montserrat, [SIL OFL 1.1](fonts-licens/Montserrat-OFL.txt)

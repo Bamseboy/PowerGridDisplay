@@ -1,4 +1,5 @@
 #include "net.h"
+#include "charge.h"
 #include "modbus.h"
 #include "ota.h"
 #include "prices.h"
@@ -26,7 +27,7 @@ static WebServer web(80);
 static DNSServer dns;
 static NetworkClient mb;
 static String ssidOptions;
-static volatile bool pricesDirty = true, sigenDirty = true, otaTap = false;
+static volatile bool pricesDirty = true, sigenDirty = true, otaTap = false, chargeKick = false, shellyDirty = true;
 static bool restartSoon;
 static uint32_t restartAt;
 
@@ -38,6 +39,7 @@ static void saveLocked() {
   prefs.putUChar("area", c.area); prefs.putBool("vat", c.vat); prefs.putUChar("bright", c.brightness);
   prefs.putBool("flip", c.flip); prefs.putBool("auto", c.autoUpdate); prefs.putString("ssid", c.ssid); prefs.putString("pass", c.pass);
   prefs.putString("sigen", c.sigenIp); prefs.putFloat("kwp", c.kwp); prefs.putFloat("batt", c.battKwh);
+  prefs.putString("shelly", c.shellyIp); prefs.putBool("chauto", c.chargeAuto);
 }
 static void load() {
   Config &c = M.cfg;
@@ -49,6 +51,10 @@ static void load() {
   strlcpy(c.ssid, prefs.getString("ssid", "").c_str(), sizeof c.ssid);
   strlcpy(c.pass, prefs.getString("pass", "").c_str(), sizeof c.pass);
   strlcpy(c.sigenIp, prefs.getString("sigen", "").c_str(), sizeof c.sigenIp);
+  strlcpy(c.shellyIp, prefs.getString("shelly", "").c_str(), sizeof c.shellyIp);
+  c.chargeAuto = prefs.getBool("chauto", c.chargeAuto);
+  ChargeState cs;
+  if (prefs.getBytes("charge", &cs, sizeof cs) == sizeof cs) M.charger.st = cs;
   c.kwp = prefs.getFloat("kwp", c.kwp);
   c.battKwh = prefs.getFloat("batt", c.battKwh);
 
@@ -65,10 +71,17 @@ void netCopy(Model &out) { Lock l; out = M; }
 void netSetArea(uint8_t a) {
   Lock l;
   if (a < 1 || a > 4 || a == M.cfg.area) return;
-  M.cfg.area = a; M.nSlots = 0; pricesDirty = true; saveLocked();
+  M.cfg.area = a; M.nSlots = 0; M.charger.st.night = 0; pricesDirty = true; saveLocked();
 }
 void netSetVat(bool on) { Lock l; M.cfg.vat = on; saveLocked(); }
 void netSetBrightness(uint8_t p) { Lock l; M.cfg.brightness = constrain(p, 10, 100); saveLocked(); }
+static bool haveTime() { return time(nullptr) > 1700000000; }
+void netCharge(bool on) {
+  Lock l;
+  if (!M.cfg.shellyIp[0]) return;
+  chargeManual(M.charger.st, on, time(nullptr));
+  chargeKick = true;
+}
 void netUpdate() {
   Lock l;
   if (M.net != Net::Online || M.ota == Ota::Checking || M.ota == Ota::Installing) return;
@@ -160,6 +173,66 @@ static void pollSigen() {
   if (millis() - lastOk > 30000) { Lock l; M.sigen.ok = false; }   // visa hellre inget än gamla värden
 }
 
+// ---------- elbilens laddare (Shelly) ----------
+// /relay/0 finns i alla generationer av Shelly.
+static int shellyGet(const char *ip, const char *path, String &body) {
+  NetworkClient c; HTTPClient http;
+  http.setConnectTimeout(1500); http.setTimeout(2000);
+  if (!http.begin(c, String("http://") + ip + path)) return -1;
+  int code = http.GET();
+  body = code == 200 ? http.getString() : String();
+  body.replace(" ", "");
+  http.end();
+  return code;
+}
+static Shelly shellyRelay(const char *ip, const char *path, bool &on) {
+  String b; int code = shellyGet(ip, path, b);
+  if (code == 401) return Shelly::Password;
+  on = b.indexOf("\"ison\":true") >= 0;
+  return on || b.indexOf("\"ison\":false") >= 0 ? Shelly::Ok : Shelly::NoContact;
+}
+static bool shellySchedule(const char *ip) {
+  String b;
+  if (shellyGet(ip, "/rpc/Schedule.List", b) == 200) return b.indexOf("\"enable\":true") >= 0 && b.indexOf("\"Switch.") >= 0;
+  return shellyGet(ip, "/settings/relay/0", b) == 200 && b.indexOf("\"schedule\":true") >= 0;   // generation 1
+}
+
+static void pollCharger() {
+  static uint32_t tick, next, nextSchedule;
+  static int fails;
+  static ShellyCtl ctl;
+  static ChargeState saved;
+  bool kick = chargeKick;
+  if (!kick && !shellyDirty && (int32_t)(millis() - tick) < 0) return;
+  tick = millis() + 1000; chargeKick = false;
+  if (shellyDirty) { shellyDirty = false; ctl = ShellyCtl(); fails = 0; next = nextSchedule = millis(); }
+
+  char ip[40]; Charger c; bool autoOn;
+  time_t now = time(nullptr);
+  {
+    Lock l;
+    strlcpy(ip, M.cfg.shellyIp, sizeof ip);
+    if (!ip[0]) return;
+    autoOn = M.cfg.chargeAuto && haveTime();
+    if (autoOn) chargeTick(M.charger.st, M.slots, M.nSlots, now);
+    c = M.charger;
+  }
+  if (autoOn && memcmp(&c.st, &saved, sizeof saved)) { saved = c.st; prefs.putBytes("charge", &saved, sizeof saved); }
+  if (!kick && !(c.link == Shelly::Ok && ctl.pending(c, autoOn, now)) && (int32_t)(millis() - next) < 0) return;
+
+  ChargeState before = c.st;
+  c.link = ctl.step([&](const char *path, bool &on) { return shellyRelay(ip, path, on); }, c, autoOn, now);
+  if (c.link == Shelly::Ok) { fails = 0; next = millis() + 10000; }
+  else { fails = min(fails + 1, 6); next = millis() + 5000UL * fails; }
+  if (c.link == Shelly::Ok && (int32_t)(millis() - nextSchedule) >= 0) {
+    c.schedule = shellySchedule(ip);
+    nextSchedule = millis() + (c.schedule ? 60000 : 600000);
+  }
+  Lock l;
+  if (memcmp(&M.charger.st, &before, sizeof before)) c.st = M.charger.st;   // knappen trycktes under tiden
+  M.charger = c;
+}
+
 // ---------- uppdatering via wifi ----------
 static void setOta(Ota s) { Lock l; M.ota = s; }
 
@@ -223,6 +296,8 @@ static void page() {
   for (int i = 1; i <= 4; i++) h += String("<option value=") + i + (c.area == i ? " selected>" : ">") + N[i - 1];
   h += "</select></label>";
   h += field("Sigenergy: växelriktarens IP-adress <small>(tomt = används inte)</small>", "sigen", esc(c.sigenIp), "maxlength=39 inputmode=decimal");
+  h += field("Elbilens laddare: Shellyns IP-adress <small>(tomt = används inte)</small>", "shelly", esc(c.shellyIp), "maxlength=39 inputmode=decimal");
+  h += String("<label><input type=checkbox name=chauto ") + (c.chargeAuto ? "checked" : "") + ">Ladda elbilen på nattens 5 billigaste timmar</label>";
   h += field("Solceller, kWp", "kwp", String(c.kwp, 1), "type=number step=0.1 min=0");
   h += field("Batteri, kWh", "batt", String(c.battKwh, 1), "type=number step=0.1 min=0");
   h += String("<label><input type=checkbox name=vat ") + (c.vat ? "checked" : "") + ">Visa priser inkl. moms</label>";
@@ -230,7 +305,7 @@ static void page() {
   h += String("<label><input type=checkbox name=auto ") + (c.autoUpdate ? "checked" : "") + ">Installera nya versioner automatiskt på natten</label>";
   h += F("<button>Spara</button></form><h2>Ladda upp firmware</h2>"
     "<label>Fil <small>(firmware-v….bin eller PowerGridDisplay.ino.bin)</small><input type=file id=f accept=.bin></label>"
-    "<label>Kod <small>(står längst ner på displayens sida 4)</small><input id=k inputmode=numeric maxlength=8></label>"
+    "<label>Kod <small>(står längst ner på displayens sida 5)</small><input id=k inputmode=numeric maxlength=8></label>"
     "<button id=b type=button>Ladda upp</button><p id=s></p>"
     "<script>const $=i=>document.getElementById(i);$('k').value=localStorage.kod||'';"
     "$('b').onclick=()=>{const f=$('f').files[0];if(!f){$('s').textContent='Välj en fil först.';return}"
@@ -248,6 +323,8 @@ static void save() {
   IPAddress ip;
   String sig = web.arg("sigen"); sig.trim();
   if (sig.length() && !ip.fromString(sig)) { web.send(400, "text/plain; charset=utf-8", "IP-adressen ser inte rätt ut. Gå tillbaka och ändra."); return; }
+  String shy = web.arg("shelly"); shy.trim();
+  if (shy.length() && !ip.fromString(shy)) { web.send(400, "text/plain; charset=utf-8", "Shellyns IP-adress ser inte rätt ut. Gå tillbaka och ändra."); return; }
   if (!web.arg("ssid").length()) { web.send(400, "text/plain; charset=utf-8", "Wifi-namn saknas. Gå tillbaka och ändra."); return; }
   bool wifiChanged;
   {
@@ -256,8 +333,13 @@ static void save() {
     if (web.arg("ssid") != c.ssid || web.arg("pass").length()) strlcpy(c.pass, web.arg("pass").c_str(), sizeof c.pass);
     strlcpy(c.ssid, web.arg("ssid").c_str(), sizeof c.ssid);
     uint8_t a = constrain(web.arg("area").toInt(), 1, 4);
-    if (a != c.area) { c.area = a; M.nSlots = 0; pricesDirty = true; }
+    if (a != c.area) { c.area = a; M.nSlots = 0; M.charger.st.night = 0; pricesDirty = true; }
     if (sig != c.sigenIp) { strlcpy(c.sigenIp, sig.c_str(), sizeof c.sigenIp); sigenDirty = true; }
+    bool ca = web.hasArg("chauto");
+    if (shy != c.shellyIp || ca != c.chargeAuto) {
+      strlcpy(c.shellyIp, shy.c_str(), sizeof c.shellyIp); c.chargeAuto = ca;
+      M.charger = Charger(); shellyDirty = true;
+    }
     c.kwp = web.arg("kwp").toFloat(); c.battKwh = web.arg("batt").toFloat();
     c.vat = web.hasArg("vat"); c.flip = web.hasArg("flip"); c.autoUpdate = web.hasArg("auto");
     saveLocked();
@@ -268,7 +350,7 @@ static void save() {
 }
 
 // ---------- ladda upp egen firmware ----------
-// Koden visas på displayens sida 4 och skickas i ett eget huvudfält, så att varken andra
+// Koden visas på displayens sida 5 och skickas i ett eget huvudfält, så att varken andra
 // på nätet eller främmande webbsidor kan byta programmet utan att ha sett den.
 static const char *upError;                       // nullptr = filen är inlagd
 static bool upFile, upStarted;
@@ -277,7 +359,7 @@ static void uploadPart() {
   HTTPUpload &u = web.upload();
   if (u.status == UPLOAD_FILE_START) {
     upError = nullptr; upFile = true; upStarted = false;
-    if (web.header("X-Kod") != M.apPass) upError = "Fel kod. Den står längst ner på displayens sida 4.";
+    if (web.header("X-Kod") != M.apPass) upError = "Fel kod. Den står längst ner på displayens sida 5.";
     else if (!Update.begin(UPDATE_SIZE_UNKNOWN)) upError = "Kunde inte börja skriva till minnet.";
     else { upStarted = true; Lock l; M.ota = Ota::Installing; M.otaPct = 0; }
   } else if (upError) {
@@ -352,7 +434,7 @@ static void task(void *) {
       Lock l; strlcpy(M.ip, WiFi.localIP().toString().c_str(), sizeof M.ip);
       Serial.printf("Wifi: %s\n", M.ip);
     }
-    if (!up && was) { offlineSince = millis(); mb.stop(); Lock l; M.ip[0] = 0; M.sigen.ok = false; }
+    if (!up && was) { offlineSince = millis(); mb.stop(); Lock l; M.ip[0] = 0; M.sigen.ok = false; M.charger.link = Shelly::NoContact; }
     was = up;
     if (!up && ssid[0]) {
       if (millis() - offlineSince > PORTAL_AFTER) openPortal();
@@ -361,9 +443,10 @@ static void task(void *) {
     { Lock l; M.net = up ? Net::Online : portalOpen ? Net::Portal : Net::Connecting; }
     if (portalOpen) dns.processNextRequest();
     web.handleClient();
-    if (up && time(nullptr) > 1700000000) pollPrices();
+    if (up && haveTime()) pollPrices();
+    if (up) pollCharger();
     if (up) pollSigen();
-    if (up && time(nullptr) > 1700000000) pollOta();
+    if (up && haveTime()) pollOta();
     if (restartSoon && (int32_t)(millis() - restartAt) > 0) ESP.restart();
     delay(10);
   }

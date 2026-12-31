@@ -3,10 +3,12 @@
 #include "prices.h"
 #include "modbus.h"
 #include "manifest.h"
+#include "charge.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string>
+#include <functional>
 #include <math.h>
 static lv_color_t fb[172*320], buf[172*40];
 static void flush(lv_disp_drv_t*d,const lv_area_t*a,lv_color_t*c){for(int y=a->y1;y<=a->y2;y++)for(int x=a->x1;x<=a->x2;x++)fb[y*172+x]=*c++;lv_disp_flush_ready(d);}
@@ -14,15 +16,64 @@ static int px,py;static bool pressed;
 static void rd(lv_indev_drv_t*,lv_indev_data_t*d){d->point.x=px;d->point.y=py;d->state=pressed?LV_INDEV_STATE_PR:LV_INDEV_STATE_REL;}
 static void run(int ms){for(int i=0;i<ms;i+=5){lv_tick_inc(5);lv_timer_handler();}}
 static void shot(const char*n){run(400);std::string f=std::string("./")+n+".ppm";FILE*o=fopen(f.c_str(),"wb");fprintf(o,"P6 172 320 255\n");for(auto&c:fb){uint32_t v=lv_color_to32(c);fputc(v>>16,o);fputc(v>>8,o);fputc(v,o);}fclose(o);}
-static uint8_t area;static bool upd;static bool vat;static int bri;
+static uint8_t area;static int chg=-1;static bool upd;static bool vat;static int bri;
 static std::string day(int y,int mo,int d,int h0off,int n,const char*off,float(*f)(int)){std::string s="[";for(int i=0;i<n;i++){char b[256];auto T=[&](int q,char*o){sprintf(o,"%04d-%02d-%02dT%02d:%02d:00%s",y,mo,d,q/4,q%4*15,off);};char a[40],z[40];T(i,a);if(i==n-1)sprintf(z,"%04d-%02d-%02dT23:59:59%s",y,mo,d,off);else T(i+1,z);sprintf(b,"%s{\"SEK_per_kWh\":%.5f,\"EUR_per_kWh\":0.1,\"EXR\":11.2,\"time_start\":\"%s\",\"time_end\":\"%s\"}",i?",":"",f(i),a,z);s+=b;}return s+"]";}
 static float f1(int i){return 0.9f+0.35f*sinf(i/96.f*4*M_PI-2)+0.05f*(i%4);}
 static float f2(int i){return 0.35f+0.6f*sinf(i/96.f*4*M_PI-2);}
 struct Mock{std::string in,out;size_t write(const uint8_t*p,size_t n){uint16_t ad=p[8]<<8|p[9],ct=p[10]<<8|p[11];std::string r((const char*)p,4);auto reg=[&](std::initializer_list<int>v){assert((int)v.size()==ct);r+=std::string("\0",1)+char(3+2*ct)+char(247)+char(4)+char(2*ct);for(int x:v){r+=char(x>>8);r+=char(x);}};
  if(ad==30005)reg({0xFFFF,0xFFFF-5299});else if(ad==30014)reg({783});else if(ad==30035)reg({0,12400,0,3200});else if(ad==30272)reg({0,4520});else r+=std::string("\0\3",2)+char(247)+char(0x84)+char(2);in+=r;return n;}
  size_t readBytes(uint8_t*o,size_t n){n=std::min(n,in.size());memcpy(o,in.data(),n);in.erase(0,n);return n;}};
+// En låtsas-Shelly: rätt svar, egen timer, och går att koppla ur.
+struct FakeShelly{bool on=false,up=true;long timer=0;int cmds=0;Shelly operator()(const char*p,bool&o){if(!up)return Shelly::NoContact;
+ if(strstr(p,"turn=")){cmds++;on=strstr(p,"turn=on");const char*t=strstr(p,"timer=");timer=t?atol(t+6):0;}else assert(!strcmp(p,"/relay/0"));o=on;return Shelly::Ok;}};
+static void testCharge(){
+ static Slot s[MAX_SLOTS];const time_t D=1798671600;const int H=3600; // 31 dec 2026 00:00
+ int n=parsePrices(day(2026,12,31,0,96,"+01:00",f1).c_str(),s,0,MAX_SLOTS);
+ ChargeState c;
+ // före kl. 13: ingen plan, reservtimmarna 01-06 gäller
+ chargeTick(c,s,n,D+12*H);assert(c.night==0&&chargeWindow(D+12*H).start==D+19*H&&chargeWindow(D+12*H).hours==11);
+ for(int h=0;h<30;h++)assert(chargePlanned(c,D+h*H)==((h>=1&&h<6)||(h>=25&&h<30)));
+ // priser per timme 19..05: billigast 20, 23, 01, 02, 03
+ float p[11]={5,1,4,4.5,.5f,6,.2f,-.1f,.3f,3,3.5f};
+ for(int i=0;i<96;i++){s[96+i]={(int32_t)(D+24*H+i*900),9};}
+ n=192;for(int h=0;h<11;h++)for(int q=0;q<4;q++)s[(19+h)*4+q].sek=p[h];
+ chargeTick(c,s,n,D+14*H);assert(c.night==D+19*H&&c.mask==((1<<1)|(1<<4)|(1<<6)|(1<<7)|(1<<8)));
+ int cnt=0;for(int m=0;m<24*60;m++)cnt+=chargePlanned(c,D+(12*60+m)*60);assert(cnt==300);
+ assert(chargeOff(c,D+14*H)==D+21*H&&chargeNextOn(c,D+14*H)==D+20*H&&chargeNextOn(c,D+20*H)==D+23*H&&chargeOff(c,D+25*H+5)==D+28*H);
+ assert(chargeOff(c,D+28*H)==D+30*H&&chargeNextOn(c,D+28*H)==0);
+ // planen ligger fast genom natten, även utan priser (omstart)
+ int32_t mask=c.mask;for(int m=0;m<11*60;m++)chargeTick(c,s,0,D+19*H+m*60);assert(c.mask==mask&&c.night==D+19*H);
+ // sent påslagen: bara timmar som är kvar
+ ChargeState l;chargeTick(l,s,n,D+26*H+1800);assert(l.mask==((1<<8)|(1<<9)|(1<<10)));
+ // lucka i priserna ger ingen plan
+ ChargeState g;assert(!makePlan(s,96+20,D+14*H,g));
+ // natten då sommartiden börjar är en timme kortare
+ assert(chargeWindow(D+(86*24+20)*H).hours==10); // 27 mars 2027 20:00
+ // styrning
+ FakeShelly f;ShellyCtl k;Charger ch;ch.st=c;auto go=[&](time_t t,bool a=true){chargeTick(ch.st,s,n,t);Shelly r=k.step(std::ref(f),ch,a,t);ch.link=r;return r;};
+ go(D+14*H);assert(!f.on&&!f.cmds);
+ go(D+20*H);assert(f.on&&f.timer==H+60&&f.cmds==1);go(D+20*H+10);assert(f.cmds==1);
+ go(D+21*H);assert(!f.on&&f.cmds==2);
+ // manuell start mellan passen: stängs av när nästa pass tar slut
+ chargeManual(ch.st,true,D+21*H+600);go(D+21*H+600);assert(f.on&&ch.st.manual==MANUAL_ON&&ch.st.until==D+24*H);
+ go(D+23*H+60);assert(f.on);go(D+24*H);assert(!f.on&&!ch.st.manual);
+ // manuellt stopp under ett pass: nästa pass går som vanligt
+ go(D+25*H);assert(f.on);chargeManual(ch.st,false,D+25*H+60);go(D+25*H+60);assert(!f.on);go(D+27*H);assert(!f.on);go(D+28*H);assert(!f.on&&!ch.st.manual);
+ // start efter sista passet: av kl. 06
+ chargeManual(ch.st,true,D+28*H+60);go(D+28*H+60);assert(f.on);go(D+30*H);assert(!f.on);
+ // Shelly-appen slår på: manuell start. Tappad kontakt vid avstängning: försöker igen.
+ k=ShellyCtl();ch=Charger();ch.st=c;f=FakeShelly();go(D+14*H);f.on=true;go(D+14*H+10);assert(f.on&&ch.st.manual==MANUAL_ON&&f.timer==7*H-10+60);
+ f.up=false;assert(go(D+21*H)==Shelly::NoContact&&f.on&&k.pending(ch,true,D+21*H));f.up=true;go(D+21*H+30);assert(!f.on);
+ // omstart mitt på dagen med Shellyn på: stängs av. Under ett pass: timern ställs om.
+ k=ShellyCtl();ch=Charger();ch.st=c;f.on=true;go(D+15*H);assert(!f.on);k=ShellyCtl();f.on=true;f.timer=0;go(D+20*H+60);assert(f.on&&f.timer==H);
+ // utan automatik: rör inget, men knappen fungerar
+ k=ShellyCtl();ch=Charger();f=FakeShelly();f.on=true;auto off=[&](time_t t){k.step(std::ref(f),ch,false,t);};
+ off(D+15*H);assert(f.on&&ch.on&&!f.cmds);chargeManual(ch.st,false,D+15*H);off(D+15*H);assert(!f.on&&!ch.st.manual);
+ chargeManual(ch.st,true,D+15*H);off(D+15*H);assert(f.on&&!f.timer);off(D+22*H);assert(f.on&&f.cmds==2);
+ puts("laddning");}
 int main(){
  setenv("TZ","CET-1CEST,M3.5.0,M10.5.0/3",1);tzset();
+ testCharge();
  static Model m;
  int n=parsePrices(day(2026,12,31,0,96,"+01:00",f1).c_str(),m.slots,0,MAX_SLOTS);printf("n=%d first=%d last=%d\n",n,m.slots[0].start,m.slots[n-1].start);
  assert(n==96&&m.slots[0].start==1798671600&&m.slots[0].start==dayStart(1798671600+5000,0));
@@ -38,20 +89,26 @@ int main(){
  if(FILE*f=fopen(getenv("APP_BIN")?:"","rb")){uint8_t h[64];assert(fread(h,1,64,f)==64&&isAppImage(h,64)&&!isAppImage(h,20));fclose(f);f=fopen(getenv("USB_BIN"),"rb");assert(f&&fread(h,1,64,f)==64&&!isAppImage(h,64));fclose(f);puts("filkoll");}
  lv_init();static lv_disp_draw_buf_t db;lv_disp_draw_buf_init(&db,buf,NULL,172*40);static lv_disp_drv_t dd;lv_disp_drv_init(&dd);dd.hor_res=172;dd.ver_res=320;dd.flush_cb=flush;dd.draw_buf=&db;lv_disp_drv_register(&dd);
  static lv_indev_drv_t id;lv_indev_drv_init(&id);id.type=LV_INDEV_TYPE_POINTER;id.read_cb=rd;lv_indev_drv_register(&id);
- uiInit({[](uint8_t a){area=a;},[](bool v){vat=v;},[](uint8_t b){bri=b;},[]{upd=true;}});
+ uiInit({[](uint8_t a){area=a;},[](bool v){vat=v;},[](uint8_t b){bri=b;},[](bool v){chg=v;},[]{upd=true;}});
  time_t now=1798671600+8*3600+47*60;
  strcpy(m.apSsid,"Elpris-A1B2");strcpy(m.apPass,"48210573");m.net=Net::Portal;uiUpdate(m,now);shot("0portal");
  m.net=Net::Online;strcpy(m.ip,"192.168.1.57");strcpy(m.cfg.sigenIp,"192.168.1.20");m.ota=Ota::Available;m.otaVersion=3;
  uiUpdate(m,now);shot("1pris");
  // svep
  auto swipe=[&]{px=140;py=200;pressed=true;run(30);for(;px>30;px-=10)run(10);pressed=false;run(600);};
- swipe();shot("2sol");swipe();shot("3dag");
+ swipe();shot("2bil_tom");strcpy(m.cfg.shellyIp,"192.168.1.30");m.charger.link=Shelly::Ok;uiUpdate(m,now);shot("2bil_vantar");
+ swipe();shot("3sol");swipe();shot("4dag");
  n=parsePrices(day(2027,1,1,0,96,"+01:00",f2).c_str(),m.slots,96,MAX_SLOTS);assert(n==96);m.nSlots=192;
+ chargeTick(m.charger.st,m.slots,192,now+6*3600);assert(m.charger.st.night);
  uiUpdate(m,now);shot("4dag2");swipe();shot("5inst");
  auto tap=[&](int x,int y){px=x;py=y;pressed=true;run(60);pressed=false;run(100);};
  tap(66,57);assert(area==2);tap(120,125);assert(vat);tap(137,175);assert(bri==80);
  tap(86,270);assert(upd);
- uiGoHome();run(1000);uiUpdate(m,now+17*3600);shot("6neg");
- m.nSlots=96;uiUpdate(m,now+9*3600+1800);shot("7kort");
- Model e;e.net=Net::Connecting;uiUpdate(e,1000);shot("8tom");uiShowPage(1);shot("9tom");
+ {Charger k=m.charger;uiShowPage(1);uiUpdate(m,now+6*3600);shot("6bil_plan");tap(86,267);assert(chg==1);
+ time_t t=chargeNextOn(m.charger.st,now+6*3600)+600;m.charger.on=true;uiUpdate(m,t);shot("6bil_pa");tap(86,267);assert(chg==0);
+ m.charger=Charger();m.charger.link=Shelly::NoContact;m.nSlots=96;uiUpdate(m,now+11*3600);shot("6bil_reserv");
+ m.charger.link=Shelly::Ok;m.charger.schedule=true;m.cfg.chargeAuto=false;uiUpdate(m,now);shot("6bil_man");m.cfg.chargeAuto=true;m.nSlots=192;m.charger=k;}
+ uiGoHome();run(1000);uiUpdate(m,now+17*3600);shot("7neg");
+ m.nSlots=96;uiUpdate(m,now+9*3600+1800);shot("8kort");
+ Model e;e.net=Net::Connecting;uiUpdate(e,1000);shot("9tom");uiShowPage(1);shot("9tom2");
  puts("OK");}

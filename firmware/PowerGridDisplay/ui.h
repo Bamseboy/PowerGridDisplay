@@ -5,6 +5,7 @@ struct UiActions {              // anropas när någon trycker på inställnings
   void (*setArea)(uint8_t area);
   void (*setVat)(bool on);
   void (*setBrightness)(uint8_t percent);
+  void (*charge)(bool on);      // knappen på laddsidan
   void (*update)();             // leta efter eller installera ny version
 };
 
