@@ -25,7 +25,14 @@ Inget behöver kompileras.
 
 Senare ändringar görs på `http://elpris.local` från samma nätverk.
 
-Läggs filen in på adress `0x0` raderas sparade inställningar. För att behålla dem: lägg i stället in `release/firmware-v….bin` på adress `0x10000`.
+Läggs USB-filen in på adress `0x0` raderas sparade inställningar. För att behålla dem, lägg i stället in programfilen med [esptool](https://github.com/espressif/esptool):
+
+```
+esptool --chip esp32c6 erase-region 0xe000 0x2000
+esptool --chip esp32c6 write-flash 0x10000 release/firmware-v….bin
+```
+
+Första raden behövs eftersom displayen efter en uppdatering via wifi kan köra från minnets andra programplats.
 
 ## Uppdatering via wifi
 
