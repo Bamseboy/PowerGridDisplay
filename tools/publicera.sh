@@ -13,7 +13,11 @@ if [ -n "${LVGL_DIR:-}" ]; then
 else
   arduino-cli compile -m c6 --output-dir "$out" $src
 fi
-mkdir -p release; rm -f release/firmware-v*.bin
+mkdir -p release; 
+# Förra versionen ligger kvar, eftersom GitHub kan visa gamla version.json i några minuter.
+for f in release/firmware-v*.bin; do
+  case "$f" in "release/firmware-v$((v - 1)).bin"|'release/firmware-v*.bin') ;; *) rm -f "$f" ;; esac
+done
 cp "$out/PowerGridDisplay.ino.bin" "release/firmware-v$v.bin"
 python3 - "$out/PowerGridDisplay.ino.merged.bin" "release/firmware-v$v.bin" "$v" <<'P'
 import hashlib, json, sys
