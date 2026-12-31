@@ -177,7 +177,7 @@ static void pollSigen() {
 // /relay/0 finns i alla generationer av Shelly.
 static int shellyGet(const char *ip, const char *path, String &body) {
   NetworkClient c; HTTPClient http;
-  http.setConnectTimeout(1500); http.setTimeout(2000);
+  http.setConnectTimeout(3000); http.setTimeout(5000);   // Shellyn kan dröja flera sekunder
   if (!http.begin(c, String("http://") + ip + path)) return -1;
   int code = http.GET();
   body = code == 200 ? http.getString() : String();
@@ -201,13 +201,12 @@ static bool shellySchedule(const char *ip) {
 
 static void pollCharger() {
   static uint32_t tick, next, nextSchedule;
-  static int fails;
   static ShellyCtl ctl;
   static ChargeState saved;
   bool kick = chargeKick;
   if (!kick && !shellyDirty && (int32_t)(millis() - tick) < 0) return;
   tick = millis() + 1000; chargeKick = false;
-  if (shellyDirty) { shellyDirty = false; ctl = ShellyCtl(); fails = 0; next = nextSchedule = millis(); }
+  if (shellyDirty) { shellyDirty = false; ctl = ShellyCtl(); next = nextSchedule = millis(); }
 
   char ip[40]; Charger c; bool autoOn;
   time_t now = time(nullptr);
@@ -220,13 +219,13 @@ static void pollCharger() {
     c = M.charger;
   }
   if (autoOn && memcmp(&c.st, &saved, sizeof saved)) { saved = c.st; prefs.putBytes("charge", &saved, sizeof saved); }
-  if (!kick && !(c.link == Shelly::Ok && ctl.pending(c, autoOn, now)) && (int32_t)(millis() - next) < 0) return;
+  if (!kick && !(!ctl.fails && ctl.pending(c, autoOn, now)) && (int32_t)(millis() - next) < 0) return;
 
   ChargeState before = c.st;
-  c.link = ctl.step([&](const char *path, bool &on) { return shellyRelay(ip, path, on, c.code); }, c, autoOn, now);
-  if (c.link == Shelly::Ok) { fails = 0; next = millis() + 10000; }
-  else { fails = min(fails + 1, 6); next = millis() + 5000UL * fails; }
-  if (c.link == Shelly::Ok && (int32_t)(millis() - nextSchedule) >= 0) {
+  Shelly r = ctl.step([&](const char *path, bool &on) { return shellyRelay(ip, path, on, c.code); }, c, autoOn, now);
+  c.link = ctl.settle(r, c.link);
+  next = millis() + ctl.waitMs();
+  if (r == Shelly::Ok && (int32_t)(millis() - nextSchedule) >= 0) {
     c.schedule = shellySchedule(ip);
     nextSchedule = millis() + (c.schedule ? 60000 : 600000);
   }

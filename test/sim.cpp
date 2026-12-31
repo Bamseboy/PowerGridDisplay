@@ -77,6 +77,10 @@ static void testCharge(){
  assert(f.cmds<=4&&ends==D+21*H+60);go(D+21*H);assert(!f.on);
  // nekar Shellyn timern startar den ändå
  k=ShellyCtl();f=FakeShelly();f.maxTimer=0;go(D+20*H);assert(f.on&&!f.timer);go(D+21*H);assert(!f.on);
+ // enstaka missar syns inte, men fyra i rad gör det
+ k=ShellyCtl();Shelly v=Shelly::Ok;for(int i=0;i<3;i++){v=k.settle(Shelly::NoContact,v);assert(v==Shelly::Ok&&k.waitMs()==1500);}
+ v=k.settle(Shelly::NoContact,v);assert(v==Shelly::NoContact&&k.waitMs()==5000);for(int i=0;i<20;i++)v=k.settle(Shelly::NoContact,v);assert(k.waitMs()==30000);
+ v=k.settle(Shelly::Ok,v);assert(v==Shelly::Ok&&k.waitMs()==10000);assert(k.settle(Shelly::Refused,v)==Shelly::Refused);
  puts("laddning");}
 int main(){
  setenv("TZ","CET-1CEST,M3.5.0,M10.5.0/3",1);tzset();

@@ -30,12 +30,21 @@ struct ShellyCtl {
   int     known = -1;          // senast bekräftade läge, -1 = okänt
   int32_t armed = 0;           // avstängningen som timern är ställd för
   int32_t expires = 0;         // då stänger Shellyns egen timer av
+  int     fails = 0;           // misslyckade försök i rad
 
   bool    want(const Charger &c, bool autoOn, time_t now) const {
     return autoOn ? chargeWant(c.st, now) : c.st.manual ? c.st.manual == MANUAL_ON : known == 1;
   }
   int32_t offAt(const Charger &c, bool autoOn, time_t now) const {
     return autoOn && want(c, autoOn, now) ? chargeOff(c.st, now) : 0;
+  }
+  // Shellyn svarar ibland långsamt. Enstaka missar ändrar inte det som visas, utan görs om direkt.
+  Shelly  settle(Shelly result, Shelly before) {
+    fails = result == Shelly::Ok ? 0 : fails + 1;
+    return result == Shelly::NoContact && fails < 4 ? before : result;
+  }
+  int     waitMs() const {
+    return !fails ? 10000 : fails < 4 ? 1500 : 5000 * (fails < 9 ? fails - 3 : 6);
   }
   bool    rearm(int32_t off, time_t now) const {
     return off && (off != armed || (expires < off + 60 && expires - now < TIMER_MAX / 2));
