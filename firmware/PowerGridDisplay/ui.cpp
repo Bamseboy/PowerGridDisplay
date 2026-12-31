@@ -1,5 +1,6 @@
 #include "ui.h"
 #include "prices.h"
+#include "version.h"
 #include <lvgl.h>
 #include <initializer_list>
 #include <math.h>
@@ -269,7 +270,7 @@ static void updateDays() {
 }
 
 // ---------- sida 4: inställningar ----------
-static lv_obj_t *aBtn[4], *vBtn[2], *bVal, *cInfo;
+static lv_obj_t *aBtn[4], *vBtn[2], *bVal, *cInfo, *uBtn, *uVer;
 
 static lv_obj_t *button(lv_obj_t *p, int x, int y, int w, int h, const char *s, lv_event_cb_t cb, intptr_t arg) {
   lv_obj_t *b = box(p, x, y, w, h, PANEL, 7);
@@ -292,19 +293,23 @@ static void onBright(lv_event_t *e) {
   act.setBrightness(M.cfg.brightness);
 }
 
+static void onUpdate(lv_event_t *) { act.update(); }
+
 static void buildSettings(lv_obj_t *t) {
-  text(t, 16, 20, 140, &font_b12, CYAN, LV_TEXT_ALIGN_LEFT, "ELOMRÅDE");
+  text(t, 16, 16, 140, &font_b12, CYAN, LV_TEXT_ALIGN_LEFT, "ELOMRÅDE");
   static const char *NAMES[4] = {"SE1", "SE2", "SE3", "SE4"};
-  for (int i = 0; i < 4; i++) aBtn[i] = button(t, 12 + i * 38, 38, 34, 38, NAMES[i], onArea, i + 1);
-  text(t, 16, 88, 140, &font_b12, CYAN, LV_TEXT_ALIGN_LEFT, "MOMS");
-  vBtn[0] = button(t, 12, 106, 71, 38, "Exkl.", onVat, 0);
-  vBtn[1] = button(t, 89, 106, 71, 38, "Inkl.", onVat, 1);
-  text(t, 16, 156, 140, &font_b12, CYAN, LV_TEXT_ALIGN_LEFT, "LJUSSTYRKA");
-  button(t, 12, 174, 46, 38, "–", onBright, -10);
-  bVal = text(t, 58, 184, 56, &font_b12, WHITE, LV_TEXT_ALIGN_CENTER);
-  button(t, 114, 174, 46, 38, "+", onBright, 10);
-  text(t, 16, 226, 140, &font_b12, CYAN, LV_TEXT_ALIGN_LEFT, "FLER VAL I MOBILEN");
-  cInfo = text(t, 16, 243, W - 32, &font_r13, WHITE, LV_TEXT_ALIGN_LEFT);
+  for (int i = 0; i < 4; i++) aBtn[i] = button(t, 12 + i * 38, 33, 34, 36, NAMES[i], onArea, i + 1);
+  text(t, 16, 77, 140, &font_b12, CYAN, LV_TEXT_ALIGN_LEFT, "MOMS");
+  vBtn[0] = button(t, 12, 94, 71, 36, "Exkl.", onVat, 0);
+  vBtn[1] = button(t, 89, 94, 71, 36, "Inkl.", onVat, 1);
+  text(t, 16, 138, 140, &font_b12, CYAN, LV_TEXT_ALIGN_LEFT, "LJUSSTYRKA");
+  button(t, 12, 155, 46, 36, "–", onBright, -10);
+  bVal = text(t, 58, 165, 56, &font_b12, WHITE, LV_TEXT_ALIGN_CENTER);
+  button(t, 114, 155, 46, 36, "+", onBright, 10);
+  text(t, 16, 199, 140, &font_b12, CYAN, LV_TEXT_ALIGN_LEFT, "FLER VAL I MOBILEN");
+  cInfo = text(t, 16, 214, W - 32, &font_r13, WHITE, LV_TEXT_ALIGN_LEFT);
+  uBtn = button(t, 12, 252, 148, 36, "", onUpdate, 0);
+  uVer = text(t, 0, 293, W, &font_r10, MUTED, LV_TEXT_ALIGN_CENTER);
 }
 static void updateSettings() {
   char b[64];
@@ -312,6 +317,16 @@ static void updateSettings() {
   select(vBtn[0], !M.cfg.vat); select(vBtn[1], M.cfg.vat);
   snprintf(b, sizeof b, "%d%%", M.cfg.brightness); setText(bVal, b);
   snprintf(b, sizeof b, "http://elpris.local\n%s", M.ip[0] ? M.ip : "Inget wifi"); setText(cInfo, b);
+
+  const char *s = "Sök uppdatering";
+  if (M.ota == Ota::Checking) s = "Söker";
+  if (M.ota == Ota::Current) s = "Senaste versionen";
+  if (M.ota == Ota::Failed) s = "Det gick inte, försök igen";
+  if (M.ota == Ota::Available) { snprintf(b, sizeof b, "Installera version %d", M.otaVersion); s = b; }
+  if (M.ota == Ota::Installing) { snprintf(b, sizeof b, "Uppdaterar %d%%", M.otaPct); s = b; }
+  setText(lv_obj_get_child(uBtn, 0), s);
+  select(uBtn, M.ota == Ota::Available);
+  snprintf(b, sizeof b, "Version %d", FW_VERSION); setText(uVer, b);
 }
 
 // ---------- första start: anslut till wifi ----------

@@ -5,6 +5,7 @@ struct UiActions {              // anropas när någon trycker på inställnings
   void (*setArea)(uint8_t area);
   void (*setVat)(bool on);
   void (*setBrightness)(uint8_t percent);
+  void (*update)();             // leta efter eller installera ny version
 };
 
 void uiInit(const UiActions &a);

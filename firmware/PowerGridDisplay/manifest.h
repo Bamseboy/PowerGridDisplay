@@ -1,0 +1,25 @@
+// release/version.json i repot: {"version": 3, "size": 1582688, "sha256": "..."}
+#pragma once
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+static const uint32_t APP_MAX = 0x330000;         // programpartitionens storlek
+struct Manifest { int version; uint32_t size; char sha256[65]; };
+
+inline const char *jsonValue(const char *json, const char *key) {
+  const char *p = strstr(json, key);
+  if (!p) return nullptr;
+  p += strlen(key);
+  while (*p == ' ' || *p == ':' || *p == '"') p++;
+  return p;
+}
+inline bool parseManifest(const char *json, Manifest &m) {
+  const char *v = jsonValue(json, "\"version\""), *s = jsonValue(json, "\"size\""), *h = jsonValue(json, "\"sha256\"");
+  if (!v || !s || !h) return false;
+  m.version = atoi(v);
+  m.size = strtoul(s, nullptr, 10);
+  if (strspn(h, "0123456789abcdef") != 64) return false;
+  memcpy(m.sha256, h, 64); m.sha256[64] = 0;
+  return m.version > 0 && m.size > 0 && m.size <= APP_MAX;
+}

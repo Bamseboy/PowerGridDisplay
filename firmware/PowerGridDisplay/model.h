@@ -6,6 +6,7 @@
 struct Slot { int32_t start; float sek; };       // starttid (epoch) och kr/kWh exkl. moms
 static const int MAX_SLOTS = 220;                // två dygn à högst 100 kvartar
 
+enum class Ota : uint8_t { Idle, Checking, Available, Installing, Current, Failed };
 enum class Net : uint8_t { Connecting, Online, Portal };
 
 struct Config {
@@ -13,6 +14,7 @@ struct Config {
   bool    vat = false;         // visa priser inkl. 25 % moms
   uint8_t brightness = 70;     // procent
   bool    flip = false;        // vänd bilden 180 grader
+  bool    autoUpdate = true;   // installera nya versioner på natten
   char    ssid[33] = "";
   char    pass[65] = "";
   char    sigenIp[40] = "";    // tom = inget Sigenergy-system
@@ -33,6 +35,8 @@ struct Sigen {
 
 struct Model {
   Config cfg;
+  Ota    ota = Ota::Idle;
+  int    otaVersion = 0, otaPct = 0;
   Net    net = Net::Connecting;
   bool   priceError = false;
   char   ip[16] = "";

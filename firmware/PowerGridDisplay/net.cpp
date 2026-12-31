@@ -1,5 +1,6 @@
 #include "net.h"
 #include "modbus.h"
+#include "ota.h"
 #include "prices.h"
 #include <Arduino.h>
 #include <DNSServer.h>
@@ -23,7 +24,7 @@ static WebServer web(80);
 static DNSServer dns;
 static NetworkClient mb;
 static String ssidOptions;
-static volatile bool pricesDirty = true, sigenDirty = true;
+static volatile bool pricesDirty = true, sigenDirty = true, otaTap = false;
 static bool restartSoon;
 static uint32_t restartAt;
 
@@ -33,7 +34,7 @@ struct Lock { Lock() { xSemaphoreTake(mtx, portMAX_DELAY); } ~Lock() { xSemaphor
 static void saveLocked() {
   const Config &c = M.cfg;
   prefs.putUChar("area", c.area); prefs.putBool("vat", c.vat); prefs.putUChar("bright", c.brightness);
-  prefs.putBool("flip", c.flip); prefs.putString("ssid", c.ssid); prefs.putString("pass", c.pass);
+  prefs.putBool("flip", c.flip); prefs.putBool("auto", c.autoUpdate); prefs.putString("ssid", c.ssid); prefs.putString("pass", c.pass);
   prefs.putString("sigen", c.sigenIp); prefs.putFloat("kwp", c.kwp); prefs.putFloat("batt", c.battKwh);
 }
 static void load() {
@@ -42,6 +43,7 @@ static void load() {
   c.vat = prefs.getBool("vat", c.vat);
   c.brightness = constrain(prefs.getUChar("bright", c.brightness), 10, 100);
   c.flip = prefs.getBool("flip", c.flip);
+  c.autoUpdate = prefs.getBool("auto", c.autoUpdate);
   strlcpy(c.ssid, prefs.getString("ssid", "").c_str(), sizeof c.ssid);
   strlcpy(c.pass, prefs.getString("pass", "").c_str(), sizeof c.pass);
   strlcpy(c.sigenIp, prefs.getString("sigen", "").c_str(), sizeof c.sigenIp);
@@ -65,6 +67,12 @@ void netSetArea(uint8_t a) {
 }
 void netSetVat(bool on) { Lock l; M.cfg.vat = on; saveLocked(); }
 void netSetBrightness(uint8_t p) { Lock l; M.cfg.brightness = constrain(p, 10, 100); saveLocked(); }
+void netUpdate() {
+  Lock l;
+  if (M.net != Net::Online || M.ota == Ota::Checking || M.ota == Ota::Installing) return;
+  if (M.ota != Ota::Available) M.ota = Ota::Checking;   // syns direkt på knappen
+  otaTap = true;
+}
 
 // ---------- elpriser ----------
 enum class Fetch { Ok, NotYet, Failed };
@@ -150,6 +158,42 @@ static void pollSigen() {
   if (millis() - lastOk > 30000) { Lock l; M.sigen.ok = false; }   // visa hellre inget än gamla värden
 }
 
+// ---------- uppdatering via wifi ----------
+static void setOta(Ota s) { Lock l; M.ota = s; }
+
+static void install(const Manifest &m) {
+  setOta(Ota::Installing);
+  prefs.putInt("tried", m.version);               // en version som inte klarar sig provas inte om automatiskt
+  if (otaInstall(m, [](int pct) { Lock l; M.otaPct = pct; })) { delay(300); ESP.restart(); }
+  prefs.remove("tried");                          // avbruten hämtning räknas inte som försök
+  setOta(Ota::Failed);
+}
+
+static void pollOta() {
+  static uint32_t next = millis() + 20000;        // efter starten går priserna först
+  static Manifest m;
+  static bool newer;
+  bool tap = otaTap, autoOn;
+  { Lock l; autoOn = M.cfg.autoUpdate; }
+  if (tap) {
+    otaTap = false;
+    if (newer) { install(m); newer = false; next = millis() + 3600000; return; }
+  }
+  if (tap || (int32_t)(millis() - next) >= 0) {
+    OtaCheck r = otaCheck(m);
+    newer = r == OtaCheck::Newer;
+    if (r != OtaCheck::Failed) otaConfirm();      // wifi och uppdatering fungerar: behåll den här versionen
+    next = millis() + (r == OtaCheck::Failed ? 600000 : 6 * 3600000);
+    Lock l;
+    M.otaVersion = newer ? m.version : 0;
+    M.ota = newer ? Ota::Available : !tap ? Ota::Idle : r == OtaCheck::Failed ? Ota::Failed : Ota::Current;
+  }
+  if (newer && autoOn && prefs.getInt("tried", 0) != m.version) {
+    time_t now = time(nullptr); struct tm tm; localtime_r(&now, &tm);
+    if (tm.tm_hour >= 3 && tm.tm_hour < 5) { install(m); newer = false; next = millis() + 600000; }
+  }
+}
+
 // ---------- inställningssida ----------
 static String esc(const char *s) {
   String r;
@@ -181,6 +225,7 @@ static void page() {
   h += field("Batteri, kWh", "batt", String(c.battKwh, 1), "type=number step=0.1 min=0");
   h += String("<label><input type=checkbox name=vat ") + (c.vat ? "checked" : "") + ">Visa priser inkl. moms</label>";
   h += String("<label><input type=checkbox name=flip ") + (c.flip ? "checked" : "") + ">Vänd bilden 180°</label>";
+  h += String("<label><input type=checkbox name=auto ") + (c.autoUpdate ? "checked" : "") + ">Installera nya versioner automatiskt på natten</label>";
   h += F("<button>Spara</button></form><p><small>Priser från elprisetjustnu.se</small>");
   web.send(200, "text/html; charset=utf-8", h);
 }
@@ -202,7 +247,7 @@ static void save() {
     if (a != c.area) { c.area = a; M.nSlots = 0; pricesDirty = true; }
     if (sig != c.sigenIp) { strlcpy(c.sigenIp, sig.c_str(), sizeof c.sigenIp); sigenDirty = true; }
     c.kwp = web.arg("kwp").toFloat(); c.battKwh = web.arg("batt").toFloat();
-    c.vat = web.hasArg("vat"); c.flip = web.hasArg("flip");
+    c.vat = web.hasArg("vat"); c.flip = web.hasArg("flip"); c.autoUpdate = web.hasArg("auto");
     saveLocked();
   }
   web.send(200, "text/html; charset=utf-8", String("<meta charset=utf-8><meta name=viewport content='width=device-width'><p style='font:18px system-ui;margin:2rem'>Sparat. ") +
@@ -273,6 +318,7 @@ static void task(void *) {
     web.handleClient();
     if (up && time(nullptr) > 1700000000) pollPrices();
     if (up) pollSigen();
+    if (up && time(nullptr) > 1700000000) pollOta();
     if (restartSoon && (int32_t)(millis() - restartAt) > 0) ESP.restart();
     delay(10);
   }

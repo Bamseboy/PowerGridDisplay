@@ -7,7 +7,7 @@ Elprisdisplay för Waveshare ESP32-C6-Touch-LCD-1.47. Svep i sidled mellan sidor
 1. **Elpris nu**: spotpris per kvart, nästa 12 timmar och de billigaste 2 timmarna i följd
 2. **Sol och batteri**: solel, laddnivå, husets förbrukning och köpt eller såld el (Sigenergy)
 3. **Idag och imorgon**: timpriser med min, medel och max. Morgondagen kommer tidigast kl. 13
-4. **Inställningar**: elområde SE1–SE4, moms och ljusstyrka
+4. **Inställningar**: elområde SE1–SE4, moms, ljusstyrka och uppdatering
 
 Efter en minut utan beröring går displayen tillbaka till sida 1.
 
@@ -23,7 +23,21 @@ Inget behöver kompileras.
 5. Displayen visar en QR-kod. Skanna den med mobilen för att ansluta till displayens eget wifi och öppna `http://192.168.4.1`.
 6. Fyll i ditt wifi (2,4 GHz) och spara.
 
-Senare ändringar görs på `http://elpris.local` från samma nätverk. När ny firmware läggs in på adress `0x0` raderas inställningarna.
+Senare ändringar görs på `http://elpris.local` från samma nätverk.
+
+Läggs filen in på adress `0x0` raderas sparade inställningar. För att behålla dem: lägg i stället in `release/firmware-v….bin` på adress `0x10000`.
+
+## Uppdatering via wifi
+
+Från version 2 letar displayen själv efter nya versioner i `release/` på `main`, var sjätte timme. Nya versioner installeras mellan kl. 03 och 05. Det går att stänga av på inställningssidan. Knappen på displayens sida 4 söker eller installerar direkt.
+
+- Filen hämtas över HTTPS och används bara om kontrollsumman (SHA-256) stämmer.
+- Startar en ny version om innan den har nått repot, till exempel för att den kraschar, går displayen tillbaka till den förra.
+- Wifi och övriga inställningar behålls.
+
+Den som kan pusha till `main` bestämmer alltså vad som körs på displayen.
+
+För att publicera en ny version: höj `FW_VERSION` i `version.h`, kör `tools/publicera.sh` och pusha till `main`.
 
 ## Koppla till Sigenergy
 

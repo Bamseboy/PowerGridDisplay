@@ -7,3 +7,4 @@ void netCopy(Model &out);        // trådsäker kopia för skärmen
 void netSetArea(uint8_t area);
 void netSetVat(bool on);
 void netSetBrightness(uint8_t percent);
+void netUpdate();                // leta efter ny version, eller installera den som hittats

@@ -49,6 +49,7 @@ void setup() {
   a.setArea = [](uint8_t v) { netSetArea(v); refresh(); };
   a.setVat = [](bool v) { netSetVat(v); refresh(); };
   a.setBrightness = [](uint8_t v) { boardBrightness(v); netSetBrightness(v); refresh(); };
+  a.update = [] { netUpdate(); refresh(); };
   uiInit(a);
 }
 
