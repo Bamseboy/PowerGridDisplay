@@ -1,5 +1,5 @@
 // Elprisdisplay för Waveshare ESP32-C6-Touch-LCD-1.47
-// Sidor (svep i sidled): elpris nu, sol och batteri, idag/imorgon, inställningar.
+// Sidor (svep i sidled): elpris nu, elbilen, sol och batteri, idag/imorgon, inställningar.
 #include <lvgl.h>
 #include "board.h"
 #include "net.h"
@@ -49,6 +49,7 @@ void setup() {
   a.setArea = [](uint8_t v) { netSetArea(v); refresh(); };
   a.setVat = [](bool v) { netSetVat(v); refresh(); };
   a.setBrightness = [](uint8_t v) { boardBrightness(v); netSetBrightness(v); refresh(); };
+  a.charge = [](bool v) { netCharge(v); refresh(); };
   a.update = [] { netUpdate(); refresh(); };
   uiInit(a);
 }

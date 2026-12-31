@@ -4,6 +4,6 @@
 
 enum class OtaCheck : uint8_t { Failed, Current, Newer };
 
-OtaCheck otaCheck(Manifest &m);                                  // hämtar version.json
-bool otaInstall(const Manifest &m, void (*progress)(int pct));   // hämtar, kontrollerar och väljer ny version
+OtaCheck otaCheck(Manifest &m, const char *branch = "main");     // hämtar version.json
+bool otaInstall(const Manifest &m, void (*progress)(int pct), const char *branch = "main");   // hämtar, kontrollerar och väljer ny version
 void otaConfirm();                                               // den här versionen fungerar, ångra inte

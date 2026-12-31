@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "charge.h"
 #include "prices.h"
 #include "version.h"
 #include <lvgl.h>
@@ -12,15 +13,16 @@ LV_FONT_DECLARE(font_r13);
 LV_FONT_DECLARE(font_b12);
 LV_FONT_DECLARE(font_b18);
 LV_FONT_DECLARE(font_b50);
+LV_FONT_DECLARE(font_b44);   // bara PÅ, AV och –
 
 #define C(x) lv_color_hex(x)
 // Panelen visar mörka toner ljusare än en datorskärm, så de är valda extra mörka.
 static const uint32_t LIGHT = 0xD3E5F4, DARK = 0x05070D, PANEL = 0x161B28, INK = 0x000000, BLUE = 0x2B5FC7,
                       MUTED_ON_LIGHT = 0x2A3344, MUTED = 0x9AA6BC, CYAN = 0x56BDF0, BUTTON = 0x7CC4FA,
-                      GRIDLINE = 0x2C3448, WHITE = 0xF2F6FC;
+                      GRIDLINE = 0x2C3448, UNPICKED = 0x465069, WHITE = 0xF2F6FC;
 static const uint32_t LEVEL[4] = {0x3D6BF0, 0xA9CDE8, 0xF2A03D, 0xD9553A};
 
-static const int W = 172, H = 320, PAGES = 4;
+static const int W = 172, H = 320, PAGES = 5;
 
 static Model M;
 static time_t NOW;
@@ -63,10 +65,11 @@ static float shown(float sek) { return M.cfg.vat ? sek * 1.25f : sek; }
 struct Chart {
   lv_obj_t *o;
   int n = 0, pitch = 3, barW = 2, mark = -1;   // mark = stapel som är "nu"
+  int pick = -1;                               // bitmask över valda staplar, -1 = färg efter pris
   float v[48]; bool has[48];
   char xl[3][6];
 };
-static Chart cNow, cDay[2];
+static Chart cNow, cDay[2], cNight;
 static const int PLOT_X = 24, PLOT_W = 144;
 
 static void drawChart(lv_event_t *e) {
@@ -107,7 +110,7 @@ static void drawChart(lv_event_t *e) {
   for (int i = 0; i < c.n; i++) if (c.has[i]) {
     int y = Y(c.v[i]), x = a.x1 + PLOT_X + i * c.pitch;
     if (y == y0) y--;                                   // nollpris syns som en tunn linje
-    rd.bg_color = i == c.mark ? C(WHITE) : C(LEVEL[level(c.v[i], vlo, vhi)]);
+    rd.bg_color = i == c.mark ? C(WHITE) : c.pick >= 0 ? C(c.pick >> i & 1 ? BUTTON : UNPICKED) : C(LEVEL[level(c.v[i], vlo, vhi)]);
     lv_area_t r = {(lv_coord_t)x, (lv_coord_t)LV_MIN(y, y0 + 1), (lv_coord_t)(x + c.barW - 1), (lv_coord_t)LV_MAX(y, y0 - 1)};
     lv_draw_rect(d, &rd, &r);
   }
@@ -176,7 +179,105 @@ static void updatePrice() {
   lv_obj_set_x(pLamp, (W - sz.x) / 2 - 10);
 }
 
-// ---------- sida 2: sol och batteri ----------
+// ---------- knappar ----------
+static lv_obj_t *button(lv_obj_t *p, int x, int y, int w, int h, const char *s, lv_event_cb_t cb, intptr_t arg) {
+  lv_obj_t *b = box(p, x, y, w, h, PANEL, 7);
+  lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_style_bg_color(b, C(GRIDLINE), LV_STATE_PRESSED);
+  lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, (void *)arg);
+  lv_obj_t *l = text(b, 0, 0, w, &font_b12, WHITE, LV_TEXT_ALIGN_CENTER, s);
+  lv_obj_align(l, LV_ALIGN_CENTER, 0, 0);
+  return b;
+}
+static void select(lv_obj_t *b, bool on) {
+  lv_obj_set_style_bg_color(b, C(on ? BUTTON : PANEL), 0);
+  color(lv_obj_get_child(b, 0), on ? INK : WHITE);
+}
+
+// ---------- sida 2: elbilen ----------
+static lv_obj_t *eMode, *eBig, *ePower, *eSub, *eStat, *eEmpty, *eBtn, *eStatus;
+
+static bool charging() {        // det läge knappen utgår från: det valda, även innan Shellyn hunnit svara
+  const Charger &c = M.charger;
+  return M.cfg.chargeAuto && NOW > 1700000000 ? chargeWant(c.st, NOW) : c.st.manual ? c.st.manual == MANUAL_ON : c.on;
+}
+static void onCharge(lv_event_t *) { act.charge(!charging()); }
+
+static void buildCar(lv_obj_t *t) {
+  box(t, 0, 0, W, 132, LIGHT);
+  text(t, 16, 22, 80, &font_r13, INK, LV_TEXT_ALIGN_LEFT, "ELBILEN");
+  eMode = text(t, 76, 23, 80, &font_b12, BLUE, LV_TEXT_ALIGN_RIGHT);
+  eBig = text(t, 0, 36, W, &font_b44, INK, LV_TEXT_ALIGN_CENTER);
+  ePower = text(t, 0, 86, W, &font_b18, BLUE, LV_TEXT_ALIGN_CENTER);
+  eSub = text(t, 0, 109, W, &font_r13, MUTED_ON_LIGHT, LV_TEXT_ALIGN_CENTER);
+  text(t, 16, 138, 150, &font_b12, CYAN, LV_TEXT_ALIGN_LEFT, "LADDAR I NATT");
+  makeChart(cNight, t, 153, 74);
+  eEmpty = text(t, 8, 172, W - 16, &font_r13, MUTED, LV_TEXT_ALIGN_CENTER);
+  eStat = text(t, 0, 229, W, &font_r10, WHITE, LV_TEXT_ALIGN_CENTER);
+  eBtn = button(t, 12, 247, 148, 40, "", onCharge, 0);
+  eStatus = text(t, 0, 294, W, &font_r10, MUTED, LV_TEXT_ALIGN_CENTER);
+}
+
+static void updateCar() {
+  const Charger &c = M.charger; char b[64], t[6], n[12];
+  bool have = M.cfg.shellyIp[0], ok = have && c.link == Shelly::Ok, clock = NOW > 1700000000;
+  bool aut = have && M.cfg.chargeAuto && clock, want = charging();
+  setText(eMode, !have || !clock ? "" : aut && !c.st.manual ? "AUTO" : "MANUELL");
+  setText(eBig, !ok ? "–" : c.on ? "PÅ" : "AV");
+
+  if (!ok || !c.hasPower || (!c.on && c.watt < 50)) b[0] = 0;
+  else if (c.watt < 100) snprintf(b, sizeof b, "%d W", (int)lroundf(c.watt));
+  else snprintf(b, sizeof b, "%s kW", num(n, sizeof n, c.watt / 1000, 1));
+  setText(ePower, b);
+
+  time_t next = aut ? chargeNextOn(c.st, NOW) : 0;
+  b[0] = 0;
+  if (!have) strcpy(b, "Ingen laddare vald");
+  else if (ok && c.on != want) strcpy(b, want ? "Startar" : "Stänger av");
+  else if (aut && want) { hhmm(t, chargeOff(c.st, NOW)); snprintf(b, sizeof b, "till %s", t); }
+  else if (aut && c.st.night != chargeWindow(NOW).start && NOW < chargeWindow(NOW).start) strcpy(b, "Väntar på priser");
+  else if (aut && next) { hhmm(t, next); snprintf(b, sizeof b, "Startar %s", t); }
+  else if (have && !M.cfg.chargeAuto) strcpy(b, "Automatiken är av");
+  setText(eSub, b);
+
+  // Nattens timmar, med de valda markerade
+  ChargeWindow w = chargeWindow(NOW);
+  bool planned = aut && c.st.night == w.start;
+  cNight.n = w.hours; cNight.pitch = 143 / LV_MAX(w.hours, 1); cNight.barW = cNight.pitch - 2;
+  cNight.pick = planned ? c.st.mask : 0;
+  bool any = false; float sum = 0; int cnt = 0, all = 0;
+  for (int h = 0; h < w.hours; h++) {
+    int f = findSlot(M.slots, M.nSlots, w.start + h * 3600);
+    cNight.has[h] = f >= 0 && f + 4 <= M.nSlots;
+    if (cNight.has[h]) cNight.v[h] = shown(stats(M.slots, f, f + 4).avg);
+    if (!(cNight.pick >> h & 1)) continue;
+    all++;
+    if (cNight.has[h]) { sum += cNight.v[h]; cnt++; }
+  }
+  if (!planned) for (int h = 0; h < w.hours; h++) cNight.has[h] = false;
+  else for (int h = 0; h < w.hours; h++) any |= cNight.has[h];
+  strcpy(cNight.xl[0], "19"); strcpy(cNight.xl[1], "00"); strcpy(cNight.xl[2], "06");
+  lv_obj_invalidate(cNight.o);
+  setText(eEmpty, any || !have ? "" : !aut ? (clock ? "Knappen styr laddaren" : "Hämtar tid") :
+                  planned ? "Planen är sparad" : NOW < w.start ? "Priserna kommer\nefter kl. 13" : "Priser saknas,\nladdar 01–06");
+  if (planned && cnt && cnt == all) snprintf(b, sizeof b, "%d h, snitt %s kr/kWh", all, num(n, sizeof n, sum / cnt, 2));
+  else b[0] = 0;
+  setText(eStat, b);
+
+  setText(lv_obj_get_child(eBtn, 0), want ? "Stoppa laddning" : "Starta laddning");
+  select(eBtn, have);
+  if (have) lv_obj_add_flag(eBtn, LV_OBJ_FLAG_CLICKABLE); else lv_obj_clear_flag(eBtn, LV_OBJ_FLAG_CLICKABLE);
+  bool warn = have && (c.schedule || c.link == Shelly::NoContact || c.link == Shelly::Password || c.link == Shelly::Refused);
+  char err[40];
+  if (c.link == Shelly::Refused && c.code != 200) snprintf(err, sizeof err, "Shelly svarar med fel %d", c.code);
+  else snprintf(err, sizeof err, c.link == Shelly::Refused ? "Shelly slog inte om" : "Ingen kontakt med Shelly (%d)", c.code);
+  setText(eStatus, !have ? "Ange Shellyns IP i mobilen" : c.link == Shelly::Password ? "Shellyn kräver lösenord" :
+                   c.link == Shelly::NoContact || c.link == Shelly::Refused ? err : !ok ? "Ansluter till Shelly" :
+                   c.schedule ? "Stäng av schemat i Shelly" : "Shelly ansluten");
+  color(eStatus, warn ? LEVEL[2] : MUTED);
+}
+
+// ---------- sida 3: sol och batteri ----------
 static lv_obj_t *sPv, *sPvSub, *sSoc, *sSocBar, *sSocSub, *sLoad, *sGridT, *sGrid, *sStatus;
 
 static void buildSolar(lv_obj_t *t) {
@@ -229,7 +330,7 @@ static void updateSolar() {
   color(sGrid, idle ? WHITE : s.grid > 0 ? LEVEL[2] : 0x43C383);
 }
 
-// ---------- sida 3: idag och imorgon ----------
+// ---------- sida 4: idag och imorgon ----------
 static lv_obj_t *dStat[2], *dEmpty[2];
 
 static void buildDays(lv_obj_t *t) {
@@ -270,22 +371,9 @@ static void updateDays() {
   }
 }
 
-// ---------- sida 4: inställningar ----------
+// ---------- sida 5: inställningar ----------
 static lv_obj_t *aBtn[4], *vBtn[2], *bVal, *cInfo, *uBtn, *uVer;
 
-static lv_obj_t *button(lv_obj_t *p, int x, int y, int w, int h, const char *s, lv_event_cb_t cb, intptr_t arg) {
-  lv_obj_t *b = box(p, x, y, w, h, PANEL, 7);
-  lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_set_style_bg_color(b, C(GRIDLINE), LV_STATE_PRESSED);
-  lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, (void *)arg);
-  lv_obj_t *l = text(b, 0, 0, w, &font_b12, WHITE, LV_TEXT_ALIGN_CENTER, s);
-  lv_obj_align(l, LV_ALIGN_CENTER, 0, 0);
-  return b;
-}
-static void select(lv_obj_t *b, bool on) {
-  lv_obj_set_style_bg_color(b, C(on ? BUTTON : PANEL), 0);
-  color(lv_obj_get_child(b, 0), on ? INK : WHITE);
-}
 static void onArea(lv_event_t *e) { act.setArea((uint8_t)(intptr_t)lv_event_get_user_data(e)); }
 static void onVat(lv_event_t *e) { act.setVat((intptr_t)lv_event_get_user_data(e) != 0); }
 static void onBright(lv_event_t *e) {
@@ -371,8 +459,8 @@ void uiInit(const UiActions &a) {
   lv_obj_set_style_bg_color(tiles, C(DARK), 0);
   lv_obj_set_scrollbar_mode(tiles, LV_SCROLLBAR_MODE_OFF);
   for (int i = 0; i < PAGES; i++) tile[i] = lv_tileview_add_tile(tiles, i, 0, LV_DIR_HOR);
-  buildPrice(tile[0]); buildSolar(tile[1]); buildDays(tile[2]); buildSettings(tile[3]);
-  for (int i = 0; i < PAGES; i++) dot[i] = box(s, W / 2 - 20 + i * 11, 311, 5, 5, GRIDLINE, 3);
+  buildPrice(tile[0]); buildCar(tile[1]); buildSolar(tile[2]); buildDays(tile[3]); buildSettings(tile[4]);
+  for (int i = 0; i < PAGES; i++) dot[i] = box(s, (W - PAGES * 11 + 6) / 2 + i * 11, 311, 5, 5, GRIDLINE, 3);
   lv_obj_add_event_cb(tiles, onPage, LV_EVENT_VALUE_CHANGED, nullptr);
   lv_obj_set_tile(tiles, tile[0], LV_ANIM_OFF);
   onPage(nullptr);
@@ -381,5 +469,5 @@ void uiInit(const UiActions &a) {
 
 void uiUpdate(const Model &m, time_t now) {
   M = m; NOW = now;
-  updatePrice(); updateSolar(); updateDays(); updateSettings(); updatePortal();
+  updatePrice(); updateCar(); updateSolar(); updateDays(); updateSettings(); updatePortal();
 }
