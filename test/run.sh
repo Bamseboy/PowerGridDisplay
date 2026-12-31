@@ -13,7 +13,7 @@ if [ ! -f lvgl.a ]; then
 fi
 for f in "$src"/font_*.c; do gcc $F -c "$f" -o "$(basename "$f" .c).o"; done
 g++ $F -Wall -fsanitize=address,undefined "$here/sim.cpp" "$src/ui.cpp" "$src/prices.cpp" font_*.o lvgl.a -lm -o sim
-./sim
+APP_BIN=$(ls "$here"/../release/firmware-v*.bin) USB_BIN="$here/../release/PowerGridDisplay.bin" ./sim
 python3 - <<'P'
 from PIL import Image; import glob
 fs = sorted(glob.glob('*.ppm')); im = Image.new('RGB', (5*360, 2*660), '#777')

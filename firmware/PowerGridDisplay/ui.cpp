@@ -327,7 +327,7 @@ static void updateSettings() {
   if (M.ota == Ota::Installing) { snprintf(b, sizeof b, "Uppdaterar %d%%", M.otaPct); s = b; }
   setText(lv_obj_get_child(uBtn, 0), s);
   select(uBtn, M.ota == Ota::Available);
-  snprintf(b, sizeof b, "Version %d", FW_VERSION); setText(uVer, b);
+  snprintf(b, sizeof b, "Version %d   Kod %s", FW_VERSION, M.apPass); setText(uVer, b);
 }
 
 // ---------- första start: anslut till wifi ----------

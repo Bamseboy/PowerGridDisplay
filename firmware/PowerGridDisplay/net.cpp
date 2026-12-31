@@ -2,12 +2,14 @@
 #include "modbus.h"
 #include "ota.h"
 #include "prices.h"
+#include "version.h"
 #include <Arduino.h>
 #include <DNSServer.h>
 #include <ESPmDNS.h>
 #include <HTTPClient.h>
 #include <NetworkClientSecure.h>
 #include <Preferences.h>
+#include <Update.h>
 #include <WebServer.h>
 #include <WiFi.h>
 
@@ -226,7 +228,17 @@ static void page() {
   h += String("<label><input type=checkbox name=vat ") + (c.vat ? "checked" : "") + ">Visa priser inkl. moms</label>";
   h += String("<label><input type=checkbox name=flip ") + (c.flip ? "checked" : "") + ">Vänd bilden 180°</label>";
   h += String("<label><input type=checkbox name=auto ") + (c.autoUpdate ? "checked" : "") + ">Installera nya versioner automatiskt på natten</label>";
-  h += F("<button>Spara</button></form><p><small>Priser från elprisetjustnu.se</small>");
+  h += F("<button>Spara</button></form><h2>Ladda upp firmware</h2>"
+    "<label>Fil <small>(firmware-v….bin eller PowerGridDisplay.ino.bin)</small><input type=file id=f accept=.bin></label>"
+    "<label>Kod <small>(står längst ner på displayens sida 4)</small><input id=k inputmode=numeric maxlength=8></label>"
+    "<button id=b type=button>Ladda upp</button><p id=s></p>"
+    "<script>const $=i=>document.getElementById(i);$('k').value=localStorage.kod||'';"
+    "$('b').onclick=()=>{const f=$('f').files[0];if(!f){$('s').textContent='Välj en fil först.';return}"
+    "const x=new XMLHttpRequest,d=new FormData;d.append('fil',f,'fw.bin');x.open('POST','/upload');x.setRequestHeader('X-Kod',$('k').value.trim());"
+    "$('b').disabled=true;x.upload.onprogress=e=>$('s').textContent='Laddar upp '+Math.round(100*e.loaded/e.total)+' %';"
+    "x.onload=()=>{$('s').textContent=x.responseText;$('b').disabled=false;if(x.status==200)localStorage.kod=$('k').value.trim()};"
+    "x.onerror=()=>{$('s').textContent='Kontakten bröts. Försök igen.';$('b').disabled=false};x.send(d)}</script>");
+  h += String("<p><small>Version ") + FW_VERSION + F(". Priser från elprisetjustnu.se</small>");
   web.send(200, "text/html; charset=utf-8", h);
 }
 static void save() {
@@ -253,6 +265,38 @@ static void save() {
   web.send(200, "text/html; charset=utf-8", String("<meta charset=utf-8><meta name=viewport content='width=device-width'><p style='font:18px system-ui;margin:2rem'>Sparat. ") +
            (wifiChanged ? "Displayen startar om och ansluter till wifi." : "<a href=/>Tillbaka</a>"));
   if (wifiChanged) { restartSoon = true; restartAt = millis() + 1500; }
+}
+
+// ---------- ladda upp egen firmware ----------
+// Koden visas på displayens sida 4 och skickas i ett eget huvudfält, så att varken andra
+// på nätet eller främmande webbsidor kan byta programmet utan att ha sett den.
+static const char *upError;                       // nullptr = filen är inlagd
+static bool upFile, upStarted;
+
+static void uploadPart() {
+  HTTPUpload &u = web.upload();
+  if (u.status == UPLOAD_FILE_START) {
+    upError = nullptr; upFile = true; upStarted = false;
+    if (web.header("X-Kod") != M.apPass) upError = "Fel kod. Den står längst ner på displayens sida 4.";
+    else if (!Update.begin(UPDATE_SIZE_UNKNOWN)) upError = "Kunde inte börja skriva till minnet.";
+    else { upStarted = true; Lock l; M.ota = Ota::Installing; M.otaPct = 0; }
+  } else if (upError) {
+    return;                                       // resten av filen läses men kastas
+  } else if (u.status == UPLOAD_FILE_WRITE) {
+    if (!u.totalSize && !isAppImage(u.buf, u.currentSize)) upError = "Fel sorts fil. Välj firmware-v….bin eller PowerGridDisplay.ino.bin.";
+    else if (Update.write(u.buf, u.currentSize) != u.currentSize) upError = "Filen gick inte att skriva. Den kan vara för stor.";
+    Lock l;
+    M.otaPct = min(100, (int)(u.totalSize * 100ULL / max(1, web.clientContentLength())));
+  } else if (u.status == UPLOAD_FILE_END) {
+    if (!Update.end(true)) upError = "Filen är skadad och lades inte in.";
+  } else upError = "Uppladdningen avbröts.";
+  if (upError && upStarted) { Update.abort(); setOta(Ota::Failed); }
+}
+static void uploadDone() {
+  if (!upFile) upError = "Ingen fil.";
+  upFile = false;
+  web.send(upError ? 400 : 200, "text/plain; charset=utf-8", upError ? upError : "Klart. Displayen startar om.");
+  if (!upError) { restartSoon = true; restartAt = millis() + 1000; }
 }
 
 // ---------- wifi ----------
@@ -288,12 +332,13 @@ static void task(void *) {
   configTzTime(TZ_SE, "se.pool.ntp.org", "pool.ntp.org", "time.google.com");
   web.on("/", HTTP_GET, page);
   web.on("/save", HTTP_POST, save);
+  web.on("/upload", HTTP_POST, uploadDone, uploadPart);
   web.onNotFound([] {                             // får mobilen att öppna sidan själv
     if (portalOpen) { web.sendHeader("Location", "http://192.168.4.1/"); web.send(302, "text/plain", ""); }
     else web.send(404, "text/plain", "");
   });
-  const char *hdr[] = {"Origin"};
-  web.collectHeaders(hdr, 1);
+  const char *hdr[] = {"Origin", "X-Kod"};
+  web.collectHeaders(hdr, 2);
   web.begin();
 
   uint32_t offlineSince = millis(), lastTry = millis();

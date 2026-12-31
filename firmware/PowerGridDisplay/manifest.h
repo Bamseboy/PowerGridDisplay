@@ -7,6 +7,13 @@
 static const uint32_t APP_MAX = 0x330000;         // programpartitionens storlek
 struct Manifest { int version; uint32_t size; char sha256[65]; };
 
+// Programfiler har ett eget märke efter filhuvudet. USB-filen (PowerGridDisplay.bin) börjar i
+// stället med startladdaren och får inte hamna i programpartitionen.
+inline bool isAppImage(const uint8_t *p, size_t n) {
+  static const uint8_t MARK[4] = {0x32, 0x54, 0xCD, 0xAB};
+  return n >= 36 && p[0] == 0xE9 && p[12] == 13 && !memcmp(p + 32, MARK, 4);   // 13 = ESP32-C6
+}
+
 inline const char *jsonValue(const char *json, const char *key) {
   const char *p = strstr(json, key);
   if (!p) return nullptr;

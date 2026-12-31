@@ -35,6 +35,16 @@ Från version 2 letar displayen själv efter nya versioner i `release/` på `mai
 - Startar en ny version om innan den har nått repot, till exempel för att den kraschar, går displayen tillbaka till den förra.
 - Wifi och övriga inställningar behålls.
 
+## Testa egna byggen
+
+På `http://elpris.local` kan du ladda upp en programfil direkt, utan att gå via GitHub. Koden står längst ner på displayens sida 4, och webbläsaren minns den. Från en terminal:
+
+```
+curl -H "X-Kod: 12345678" -F "fil=@PowerGridDisplay.ino.bin" http://elpris.local/upload
+```
+
+Använd programfilen (`PowerGridDisplay.ino.bin` eller `release/firmware-v….bin`), inte USB-filen `PowerGridDisplay.bin`. Har bygget lägre `FW_VERSION` än den publicerade versionen ersätts det på natten, om automatisk uppdatering är på. Ett uppladdat bygge behöver nå GitHub en gång innan det startas om, annars går displayen tillbaka till det förra.
+
 Den som kan pusha till `main` bestämmer alltså vad som körs på displayen.
 
 För att publicera en ny version: höj `FW_VERSION` i `version.h`, kör `tools/publicera.sh` och pusha till `main`.

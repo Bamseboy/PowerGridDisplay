@@ -35,6 +35,7 @@ int main(){
  Manifest mf;std::string sh(64,'a');auto J=[&](std::string v,std::string z,std::string h){return "{\"version\": "+v+", \"size\": "+z+", \"sha256\": \""+h+"\"}";};
  assert(parseManifest(J("3","1582688",sh).c_str(),mf)&&mf.version==3&&mf.size==1582688&&sh==mf.sha256);
  assert(!parseManifest(J("3","9999999",sh).c_str(),mf)&&!parseManifest(J("3","100","abc").c_str(),mf)&&!parseManifest(J("x","100",sh).c_str(),mf)&&!parseManifest("404: Not Found",mf));
+ if(FILE*f=fopen(getenv("APP_BIN")?:"","rb")){uint8_t h[64];assert(fread(h,1,64,f)==64&&isAppImage(h,64)&&!isAppImage(h,20));fclose(f);f=fopen(getenv("USB_BIN"),"rb");assert(f&&fread(h,1,64,f)==64&&!isAppImage(h,64));fclose(f);puts("filkoll");}
  lv_init();static lv_disp_draw_buf_t db;lv_disp_draw_buf_init(&db,buf,NULL,172*40);static lv_disp_drv_t dd;lv_disp_drv_init(&dd);dd.hor_res=172;dd.ver_res=320;dd.flush_cb=flush;dd.draw_buf=&db;lv_disp_drv_register(&dd);
  static lv_indev_drv_t id;lv_indev_drv_init(&id);id.type=LV_INDEV_TYPE_POINTER;id.read_cb=rd;lv_indev_drv_register(&id);
  uiInit({[](uint8_t a){area=a;},[](bool v){vat=v;},[](uint8_t b){bri=b;},[]{upd=true;}});
