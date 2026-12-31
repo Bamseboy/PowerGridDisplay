@@ -1,0 +1,9 @@
+# Bygg med: arduino-cli compile -m c6 firmware/PowerGridDisplay
+profiles:
+  c6:
+    fqbn: esp32:esp32:esp32c6:CDCOnBoot=cdc,FlashSize=8M,PartitionScheme=default_8MB
+    platforms:
+      - platform: esp32:esp32 (3.3.13)
+        platform_index_url: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+    libraries:
+      - lvgl (8.4.0)

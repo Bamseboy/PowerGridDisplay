@@ -1,0 +1,287 @@
+#include "net.h"
+#include "modbus.h"
+#include "prices.h"
+#include <Arduino.h>
+#include <DNSServer.h>
+#include <ESPmDNS.h>
+#include <HTTPClient.h>
+#include <NetworkClientSecure.h>
+#include <Preferences.h>
+#include <WebServer.h>
+#include <WiFi.h>
+
+static const char *TZ_SE = "CET-1CEST,M3.5.0,M10.5.0/3";
+static const uint32_t PORTAL_AFTER = 120000;      // utan wifi så länge: öppna inställningsnätet igen
+
+extern const uint8_t CA_START[] asm("_binary_x509_crt_bundle_start");
+extern const uint8_t CA_END[] asm("_binary_x509_crt_bundle_end");
+
+static Model M;                                   // skyddas av mtx
+static SemaphoreHandle_t mtx;
+static Preferences prefs;
+static WebServer web(80);
+static DNSServer dns;
+static NetworkClient mb;
+static String ssidOptions;
+static volatile bool pricesDirty = true, sigenDirty = true;
+static bool restartSoon;
+static uint32_t restartAt;
+
+struct Lock { Lock() { xSemaphoreTake(mtx, portMAX_DELAY); } ~Lock() { xSemaphoreGive(mtx); } };
+
+// ---------- inställningar ----------
+static void saveLocked() {
+  const Config &c = M.cfg;
+  prefs.putUChar("area", c.area); prefs.putBool("vat", c.vat); prefs.putUChar("bright", c.brightness);
+  prefs.putBool("flip", c.flip); prefs.putString("ssid", c.ssid); prefs.putString("pass", c.pass);
+  prefs.putString("sigen", c.sigenIp); prefs.putFloat("kwp", c.kwp); prefs.putFloat("batt", c.battKwh);
+}
+static void load() {
+  Config &c = M.cfg;
+  c.area = constrain(prefs.getUChar("area", c.area), 1, 4);
+  c.vat = prefs.getBool("vat", c.vat);
+  c.brightness = constrain(prefs.getUChar("bright", c.brightness), 10, 100);
+  c.flip = prefs.getBool("flip", c.flip);
+  strlcpy(c.ssid, prefs.getString("ssid", "").c_str(), sizeof c.ssid);
+  strlcpy(c.pass, prefs.getString("pass", "").c_str(), sizeof c.pass);
+  strlcpy(c.sigenIp, prefs.getString("sigen", "").c_str(), sizeof c.sigenIp);
+  c.kwp = prefs.getFloat("kwp", c.kwp);
+  c.battKwh = prefs.getFloat("batt", c.battKwh);
+
+  String ap = prefs.getString("appass", "");      // eget slumpat lösenord per enhet
+  if (ap.length() != 8) {
+    char b[9]; snprintf(b, sizeof b, "%08lu", (unsigned long)(esp_random() % 100000000UL));
+    ap = b; prefs.putString("appass", ap);
+  }
+  strlcpy(M.apPass, ap.c_str(), sizeof M.apPass);
+  snprintf(M.apSsid, sizeof M.apSsid, "Elpris-%04X", (unsigned)((ESP.getEfuseMac() >> 32) & 0xFFFF));
+}
+
+void netCopy(Model &out) { Lock l; out = M; }
+void netSetArea(uint8_t a) {
+  Lock l;
+  if (a < 1 || a > 4 || a == M.cfg.area) return;
+  M.cfg.area = a; M.nSlots = 0; pricesDirty = true; saveLocked();
+}
+void netSetVat(bool on) { Lock l; M.cfg.vat = on; saveLocked(); }
+void netSetBrightness(uint8_t p) { Lock l; M.cfg.brightness = constrain(p, 10, 100); saveLocked(); }
+
+// ---------- elpriser ----------
+enum class Fetch { Ok, NotYet, Failed };
+
+static Fetch fetchDay(time_t day, uint8_t area) {
+  struct tm tm; localtime_r(&day, &tm);
+  char url[96];
+  snprintf(url, sizeof url, "https://www.elprisetjustnu.se/api/v1/prices/%04d/%02d-%02d_SE%d.json",
+           tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, area);
+  NetworkClientSecure tls;
+  tls.setCACertBundle(CA_START, CA_END - CA_START);
+  HTTPClient http;
+  http.setConnectTimeout(8000); http.setTimeout(8000);
+  http.setUserAgent("PowerGridDisplay");
+  if (!http.begin(tls, url)) return Fetch::Failed;
+  int code = http.GET();
+  if (code == 404) { http.end(); return Fetch::NotYet; }
+  if (code != 200) { Serial.printf("Elpris: HTTP %d\n", code); http.end(); return Fetch::Failed; }
+  String body = http.getString();
+  http.end();
+
+  static Slot tmp[MAX_SLOTS];
+  int n = parsePrices(body.c_str(), tmp, 0, MAX_SLOTS);
+  if (n < 92 || n > 100 || tmp[0].start != day) { Serial.printf("Elpris: oväntat svar (%d kvartar)\n", n); return Fetch::Failed; }
+  Lock l;
+  if (M.cfg.area != area) return Fetch::Failed;   // elområdet byttes under hämtningen
+  int keep = 0;                                   // behåll allt utom gammalt och samma dag
+  for (int i = 0; i < M.nSlots; i++)
+    if (M.slots[i].start < day && M.slots[i].start >= dayStart(day, -1)) M.slots[keep++] = M.slots[i];
+  if (keep + n > MAX_SLOTS) keep = 0;
+  memcpy(M.slots + keep, tmp, n * sizeof(Slot));
+  M.nSlots = keep + n;
+  Serial.printf("Elpris SE%d: %d kvartar för %02d-%02d\n", area, n, tm.tm_mon + 1, tm.tm_mday);
+  return Fetch::Ok;
+}
+
+static bool haveDay(time_t day) {
+  Lock l;
+  for (int i = 0; i < M.nSlots; i++) if (M.slots[i].start == day) return true;
+  return false;
+}
+
+static void pollPrices() {
+  static uint32_t next;
+  static int fails;
+  if (pricesDirty) { pricesDirty = false; next = millis(); fails = 0; }
+  if ((int32_t)(millis() - next) < 0) return;
+  time_t now = time(nullptr);
+  uint8_t area; { Lock l; area = M.cfg.area; }
+  time_t today = dayStart(now, 0), tomorrow = dayStart(now, 1);
+  Fetch r = Fetch::Ok;
+  if (!haveDay(today)) r = fetchDay(today, area);
+  if (r == Fetch::Ok) {
+    struct tm tm; localtime_r(&now, &tm);
+    if (tm.tm_hour >= 13 && !haveDay(tomorrow)) r = fetchDay(tomorrow, area);
+  }
+  { Lock l; M.priceError = r != Fetch::Ok && findSlot(M.slots, M.nSlots, now) < 0; }
+  // Allt klart: titta igen om en minut (billigt, gör inget anrop). Annars vänta längre för varje miss.
+  if (r == Fetch::Ok) { fails = 0; next = millis() + 60000; }
+  else if (r == Fetch::NotYet) next = millis() + 600000 + esp_random() % 60000;
+  else { fails = min(fails + 1, 6); next = millis() + (15000UL << fails); }
+}
+
+// ---------- Sigenergy ----------
+static void pollSigen() {
+  static uint32_t next, lastOk;
+  static int fails;
+  if (sigenDirty) { sigenDirty = false; mb.stop(); next = millis(); fails = 0; Lock l; M.sigen = Sigen(); }
+  if ((int32_t)(millis() - next) < 0) return;
+  char ip[40]; { Lock l; strlcpy(ip, M.cfg.sigenIp, sizeof ip); }
+  if (!ip[0]) { next = millis() + 5000; return; }
+  Sigen s;
+  bool ok = mb.connected() || mb.connect(ip, 502, 1500);
+  if (ok) {
+    while (mb.available()) mb.read();             // släng eventuella sena svar
+    mb.setTimeout(1500);
+    ok = sigenRead(mb, s, [](int ms) { delay(ms); });
+  }
+  if (ok) { fails = 0; lastOk = millis(); Lock l; M.sigen = s; next = millis() + 5000; return; }
+  mb.stop();
+  fails = min(fails + 1, 6);
+  next = millis() + 5000UL * fails;
+  if (millis() - lastOk > 30000) { Lock l; M.sigen.ok = false; }   // visa hellre inget än gamla värden
+}
+
+// ---------- inställningssida ----------
+static String esc(const char *s) {
+  String r;
+  for (; *s; s++) switch (*s) {
+    case '&': r += "&amp;"; break; case '<': r += "&lt;"; break; case '>': r += "&gt;"; break;
+    case '"': r += "&quot;"; break; case '\'': r += "&#39;"; break; default: r += *s;
+  }
+  return r;
+}
+static String field(const char *label, const char *name, const String &val, const char *extra = "") {
+  return String("<label>") + label + "<input name=" + name + " value=\"" + val + "\" " + extra + "></label>";
+}
+static void page() {
+  Config c; { Lock l; c = M.cfg; }
+  String h = F("<!doctype html><html lang=sv><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+    "<title>Elprisdisplay</title><style>body{font:16px system-ui;max-width:26rem;margin:1.5rem auto;padding:0 1rem;background:#eef4fa;color:#141828}"
+    "label{display:block;margin:.9rem 0;font-weight:600}input,select{display:block;width:100%;box-sizing:border-box;font:inherit;padding:.6rem;margin-top:.3rem;border:1px solid #9ab;border-radius:.5rem}"
+    "input[type=checkbox]{display:inline;width:auto;margin-right:.5rem}button{font:inherit;font-weight:700;width:100%;padding:.8rem;border:0;border-radius:.5rem;background:#3d9fec}small{font-weight:400}</style>"
+    "<h1>Elprisdisplay</h1><form method=post action=/save>");
+  h += field("Wifi (2,4 GHz)", "ssid", esc(c.ssid), "list=nets maxlength=32 required autocapitalize=none");
+  h += "<datalist id=nets>" + ssidOptions + "</datalist>";
+  h += field("Wifi-lösenord <small>(lämna tomt för att behålla)</small>", "pass", "", "type=password maxlength=63");
+  h += "<label>Elområde<select name=area>";
+  static const char *N[] = {"SE1 Luleå", "SE2 Sundsvall", "SE3 Stockholm", "SE4 Malmö"};
+  for (int i = 1; i <= 4; i++) h += String("<option value=") + i + (c.area == i ? " selected>" : ">") + N[i - 1];
+  h += "</select></label>";
+  h += field("Sigenergy: växelriktarens IP-adress <small>(tomt = används inte)</small>", "sigen", esc(c.sigenIp), "maxlength=39 inputmode=decimal");
+  h += field("Solceller, kWp", "kwp", String(c.kwp, 1), "type=number step=0.1 min=0");
+  h += field("Batteri, kWh", "batt", String(c.battKwh, 1), "type=number step=0.1 min=0");
+  h += String("<label><input type=checkbox name=vat ") + (c.vat ? "checked" : "") + ">Visa priser inkl. moms</label>";
+  h += String("<label><input type=checkbox name=flip ") + (c.flip ? "checked" : "") + ">Vänd bilden 180°</label>";
+  h += F("<button>Spara</button></form><p><small>Priser från elprisetjustnu.se</small>");
+  web.send(200, "text/html; charset=utf-8", h);
+}
+static void save() {
+  // Andra webbplatser ska inte kunna skicka formuläret åt dig.
+  String origin = web.header("Origin");
+  if (origin.length() && origin != "http://" + web.hostHeader()) { web.send(403, "text/plain", "Nej"); return; }
+  IPAddress ip;
+  String sig = web.arg("sigen"); sig.trim();
+  if (sig.length() && !ip.fromString(sig)) { web.send(400, "text/plain; charset=utf-8", "IP-adressen ser inte rätt ut. Gå tillbaka och ändra."); return; }
+  if (!web.arg("ssid").length()) { web.send(400, "text/plain; charset=utf-8", "Wifi-namn saknas. Gå tillbaka och ändra."); return; }
+  bool wifiChanged;
+  {
+    Lock l; Config &c = M.cfg;
+    wifiChanged = web.arg("ssid") != c.ssid || web.arg("pass").length();
+    if (web.arg("ssid") != c.ssid || web.arg("pass").length()) strlcpy(c.pass, web.arg("pass").c_str(), sizeof c.pass);
+    strlcpy(c.ssid, web.arg("ssid").c_str(), sizeof c.ssid);
+    uint8_t a = constrain(web.arg("area").toInt(), 1, 4);
+    if (a != c.area) { c.area = a; M.nSlots = 0; pricesDirty = true; }
+    if (sig != c.sigenIp) { strlcpy(c.sigenIp, sig.c_str(), sizeof c.sigenIp); sigenDirty = true; }
+    c.kwp = web.arg("kwp").toFloat(); c.battKwh = web.arg("batt").toFloat();
+    c.vat = web.hasArg("vat"); c.flip = web.hasArg("flip");
+    saveLocked();
+  }
+  web.send(200, "text/html; charset=utf-8", String("<meta charset=utf-8><meta name=viewport content='width=device-width'><p style='font:18px system-ui;margin:2rem'>Sparat. ") +
+           (wifiChanged ? "Displayen startar om och ansluter till wifi." : "<a href=/>Tillbaka</a>"));
+  if (wifiChanged) { restartSoon = true; restartAt = millis() + 1500; }
+}
+
+// ---------- wifi ----------
+static bool portalOpen;
+static void openPortal() {
+  if (portalOpen) return;
+  portalOpen = true;
+  WiFi.mode(WIFI_STA);
+  int n = WiFi.scanNetworks();
+  ssidOptions = "";
+  for (int i = 0; i < n && i < 20; i++) ssidOptions += "<option value=\"" + esc(WiFi.SSID(i).c_str()) + "\">";
+  WiFi.scanDelete();
+  WiFi.mode(WIFI_AP_STA);
+  WiFi.softAP(M.apSsid, M.apPass);
+  dns.start(53, "*", WiFi.softAPIP());
+}
+static void closePortal() {
+  if (!portalOpen) return;
+  portalOpen = false;
+  dns.stop(); WiFi.softAPdisconnect(true); WiFi.mode(WIFI_STA);
+}
+
+static void task(void *) {
+  WiFi.persistent(false);
+  WiFi.setHostname("elpris");
+  char ssid[33], pass[65];
+  { Lock l; strlcpy(ssid, M.cfg.ssid, sizeof ssid); strlcpy(pass, M.cfg.pass, sizeof pass); }
+  if (ssid[0]) {
+    WiFi.mode(WIFI_STA);
+    WiFi.setAutoReconnect(true);
+    WiFi.begin(ssid, pass);
+  } else openPortal();
+  configTzTime(TZ_SE, "se.pool.ntp.org", "pool.ntp.org", "time.google.com");
+  web.on("/", HTTP_GET, page);
+  web.on("/save", HTTP_POST, save);
+  web.onNotFound([] {                             // får mobilen att öppna sidan själv
+    if (portalOpen) { web.sendHeader("Location", "http://192.168.4.1/"); web.send(302, "text/plain", ""); }
+    else web.send(404, "text/plain", "");
+  });
+  const char *hdr[] = {"Origin"};
+  web.collectHeaders(hdr, 1);
+  web.begin();
+
+  uint32_t offlineSince = millis(), lastTry = millis();
+  bool was = false;
+  for (;;) {
+    bool up = WiFi.status() == WL_CONNECTED;
+    if (up && !was) {
+      closePortal();
+      MDNS.end(); MDNS.begin("elpris");
+      pricesDirty = true;
+      Lock l; strlcpy(M.ip, WiFi.localIP().toString().c_str(), sizeof M.ip);
+      Serial.printf("Wifi: %s\n", M.ip);
+    }
+    if (!up && was) { offlineSince = millis(); mb.stop(); Lock l; M.ip[0] = 0; M.sigen.ok = false; }
+    was = up;
+    if (!up && ssid[0]) {
+      if (millis() - offlineSince > PORTAL_AFTER) openPortal();
+      if (millis() - lastTry > 60000 && !(portalOpen && WiFi.softAPgetStationNum())) { lastTry = millis(); WiFi.begin(ssid, pass); }
+    }
+    { Lock l; M.net = up ? Net::Online : portalOpen ? Net::Portal : Net::Connecting; }
+    if (portalOpen) dns.processNextRequest();
+    web.handleClient();
+    if (up && time(nullptr) > 1700000000) pollPrices();
+    if (up) pollSigen();
+    if (restartSoon && (int32_t)(millis() - restartAt) > 0) ESP.restart();
+    delay(10);
+  }
+}
+
+void netBegin() {
+  mtx = xSemaphoreCreateMutex();
+  setenv("TZ", TZ_SE, 1); tzset();
+  prefs.begin("elpris", false);
+  load();
+  xTaskCreate(task, "net", 12288, nullptr, 1, nullptr);
+}

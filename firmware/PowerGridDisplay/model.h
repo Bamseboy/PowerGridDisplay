@@ -1,0 +1,43 @@
+// Allt som skärmen visar. Nätverkstråden fyller i, UI:t läser en kopia.
+#pragma once
+#include <stdint.h>
+#include <time.h>
+
+struct Slot { int32_t start; float sek; };       // starttid (epoch) och kr/kWh exkl. moms
+static const int MAX_SLOTS = 220;                // två dygn à högst 100 kvartar
+
+enum class Net : uint8_t { Connecting, Online, Portal };
+
+struct Config {
+  uint8_t area = 4;            // SE1..SE4
+  bool    vat = false;         // visa priser inkl. 25 % moms
+  uint8_t brightness = 70;     // procent
+  bool    flip = false;        // vänd bilden 180 grader
+  char    ssid[33] = "";
+  char    pass[65] = "";
+  char    sigenIp[40] = "";    // tom = inget Sigenergy-system
+  float   kwp = 19.8f;
+  float   battKwh = 27.0f;
+};
+
+struct Sigen {
+  bool  ok = false;            // senaste avläsningen lyckades
+  bool  hasPvToday = false, hasLoadToday = false;   // saknas i äldre firmware
+  float soc = 0;               // procent
+  float pv = 0;                // kW
+  float ess = 0;               // kW, >0 laddar
+  float grid = 0;              // kW, >0 köper
+  float load = 0;              // kW, pv + grid - ess
+  float pvToday = 0, loadToday = 0;                 // kWh
+};
+
+struct Model {
+  Config cfg;
+  Net    net = Net::Connecting;
+  bool   priceError = false;
+  char   ip[16] = "";
+  char   apSsid[20] = "", apPass[12] = "";
+  int    nSlots = 0;
+  Slot   slots[MAX_SLOTS];
+  Sigen  sigen;
+};
