@@ -42,9 +42,10 @@ struct ChargeState {           // sparas i minnet, så att planen överlever en 
   int32_t manual = MANUAL_NONE;
   int32_t until = 0;           // då släpps det manuella valet
 };
-enum class Shelly : uint8_t { Waiting, Ok, NoContact, Password };
+enum class Shelly : uint8_t { Waiting, Ok, NoContact, Password, Refused };
 struct Charger {
   Shelly link = Shelly::Waiting;
+  int    code = 0;             // HTTP-kod från senaste anropet, <0 = anslutningsfel
   bool   on = false;           // vad Shellyn svarade senast
   bool   schedule = false;     // Shellyns eget schema är på och skulle krocka
   ChargeState st;

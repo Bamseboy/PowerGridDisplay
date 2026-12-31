@@ -185,9 +185,11 @@ static int shellyGet(const char *ip, const char *path, String &body) {
   http.end();
   return code;
 }
-static Shelly shellyRelay(const char *ip, const char *path, bool &on) {
-  String b; int code = shellyGet(ip, path, b);
+static Shelly shellyRelay(const char *ip, const char *path, bool &on, int &code) {
+  String b; code = shellyGet(ip, path, b);
+  if (code != 200) Serial.printf("Shelly: %s gav %d\n", path, code);
   if (code == 401) return Shelly::Password;
+  if (code > 0 && code != 200) return Shelly::Refused;
   on = b.indexOf("\"ison\":true") >= 0;
   return on || b.indexOf("\"ison\":false") >= 0 ? Shelly::Ok : Shelly::NoContact;
 }
@@ -221,7 +223,7 @@ static void pollCharger() {
   if (!kick && !(c.link == Shelly::Ok && ctl.pending(c, autoOn, now)) && (int32_t)(millis() - next) < 0) return;
 
   ChargeState before = c.st;
-  c.link = ctl.step([&](const char *path, bool &on) { return shellyRelay(ip, path, on); }, c, autoOn, now);
+  c.link = ctl.step([&](const char *path, bool &on) { return shellyRelay(ip, path, on, c.code); }, c, autoOn, now);
   if (c.link == Shelly::Ok) { fails = 0; next = millis() + 10000; }
   else { fails = min(fails + 1, 6); next = millis() + 5000UL * fails; }
   if (c.link == Shelly::Ok && (int32_t)(millis() - nextSchedule) >= 0) {

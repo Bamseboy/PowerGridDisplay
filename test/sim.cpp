@@ -24,7 +24,8 @@ struct Mock{std::string in,out;size_t write(const uint8_t*p,size_t n){uint16_t a
  if(ad==30005)reg({0xFFFF,0xFFFF-5299});else if(ad==30014)reg({783});else if(ad==30035)reg({0,12400,0,3200});else if(ad==30272)reg({0,4520});else r+=std::string("\0\3",2)+char(247)+char(0x84)+char(2);in+=r;return n;}
  size_t readBytes(uint8_t*o,size_t n){n=std::min(n,in.size());memcpy(o,in.data(),n);in.erase(0,n);return n;}};
 // En låtsas-Shelly: rätt svar, egen timer, och går att koppla ur.
-struct FakeShelly{bool on=false,up=true;long timer=0;int cmds=0;Shelly operator()(const char*p,bool&o){if(!up)return Shelly::NoContact;
+struct FakeShelly{bool on=false,up=true;long timer=0,maxTimer=1e9;int cmds=0;Shelly operator()(const char*p,bool&o){if(!up)return Shelly::NoContact;
+ if(const char*t=strstr(p,"timer=");t&&atol(t+6)>maxTimer)return Shelly::Refused;
  if(strstr(p,"turn=")){cmds++;on=strstr(p,"turn=on");const char*t=strstr(p,"timer=");timer=t?atol(t+6):0;}else assert(!strcmp(p,"/relay/0"));o=on;return Shelly::Ok;}};
 static void testCharge(){
  static Slot s[MAX_SLOTS];const time_t D=1798671600;const int H=3600; // 31 dec 2026 00:00
@@ -62,7 +63,7 @@ static void testCharge(){
  // start efter sista passet: av kl. 06
  chargeManual(ch.st,true,D+28*H+60);go(D+28*H+60);assert(f.on);go(D+30*H);assert(!f.on);
  // Shelly-appen slår på: manuell start. Tappad kontakt vid avstängning: försöker igen.
- k=ShellyCtl();ch=Charger();ch.st=c;f=FakeShelly();go(D+14*H);f.on=true;go(D+14*H+10);assert(f.on&&ch.st.manual==MANUAL_ON&&f.timer==7*H-10+60);
+ k=ShellyCtl();ch=Charger();ch.st=c;f=FakeShelly();go(D+14*H);f.on=true;go(D+14*H+10);assert(f.on&&ch.st.manual==MANUAL_ON&&f.timer==4*H);
  f.up=false;assert(go(D+21*H)==Shelly::NoContact&&f.on&&k.pending(ch,true,D+21*H));f.up=true;go(D+21*H+30);assert(!f.on);
  // omstart mitt på dagen med Shellyn på: stängs av. Under ett pass: timern ställs om.
  k=ShellyCtl();ch=Charger();ch.st=c;f.on=true;go(D+15*H);assert(!f.on);k=ShellyCtl();f.on=true;f.timer=0;go(D+20*H+60);assert(f.on&&f.timer==H);
@@ -70,6 +71,12 @@ static void testCharge(){
  k=ShellyCtl();ch=Charger();f=FakeShelly();f.on=true;auto off=[&](time_t t){k.step(std::ref(f),ch,false,t);};
  off(D+15*H);assert(f.on&&ch.on&&!f.cmds);chargeManual(ch.st,false,D+15*H);off(D+15*H);assert(!f.on&&!ch.st.manual);
  chargeManual(ch.st,true,D+15*H);off(D+15*H);assert(f.on&&!f.timer);off(D+22*H);assert(f.on&&f.cmds==2);
+ // lång manuell start: kort timer som förnyas, och aldrig hinner gå ut
+ k=ShellyCtl();ch=Charger();ch.st=c;f=FakeShelly();f.maxTimer=4*H;go(D+14*H);chargeManual(ch.st,true,D+14*H+60);
+ long ends=0;int was=f.cmds;for(time_t t=D+14*H+60;t<D+21*H;t+=10){assert(go(t)==Shelly::Ok&&f.on);if(f.cmds!=was){ends=t+f.timer;was=f.cmds;}assert(ends>t+H/2||ends==D+21*H+60);}
+ assert(f.cmds<=4&&ends==D+21*H+60);go(D+21*H);assert(!f.on);
+ // nekar Shellyn timern startar den ändå
+ k=ShellyCtl();f=FakeShelly();f.maxTimer=0;go(D+20*H);assert(f.on&&!f.timer);go(D+21*H);assert(!f.on);
  puts("laddning");}
 int main(){
  setenv("TZ","CET-1CEST,M3.5.0,M10.5.0/3",1);tzset();
@@ -107,7 +114,7 @@ int main(){
  {Charger k=m.charger;uiShowPage(1);uiUpdate(m,now+6*3600);shot("6bil_plan");tap(86,267);assert(chg==1);
  time_t t=chargeNextOn(m.charger.st,now+6*3600)+600;m.charger.on=true;uiUpdate(m,t);shot("6bil_pa");tap(86,267);assert(chg==0);
  m.charger=Charger();m.charger.link=Shelly::NoContact;m.nSlots=96;uiUpdate(m,now+11*3600);shot("6bil_reserv");
- m.charger.link=Shelly::Ok;m.charger.schedule=true;m.cfg.chargeAuto=false;uiUpdate(m,now);shot("6bil_man");m.cfg.chargeAuto=true;m.nSlots=192;m.charger=k;}
+ m.charger.link=Shelly::Ok;m.charger.schedule=true;m.cfg.chargeAuto=false;uiUpdate(m,now);shot("6bil_man");m.cfg.chargeAuto=true;m.charger.link=Shelly::Refused;m.charger.code=400;uiUpdate(m,now);shot("6bil_fel");m.nSlots=192;m.charger=k;}
  uiGoHome();run(1000);uiUpdate(m,now+17*3600);shot("7neg");
  m.nSlots=96;uiUpdate(m,now+9*3600+1800);shot("8kort");
  Model e;e.net=Net::Connecting;uiUpdate(e,1000);shot("9tom");uiShowPage(1);shot("9tom2");

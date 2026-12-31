@@ -23,10 +23,13 @@ void   chargeTick(ChargeState &c, const Slot *s, int n, time_t now);
 bool   chargeWant(const ChargeState &c, time_t now);
 void   chargeManual(ChargeState &c, bool on, time_t now);
 
+static const int TIMER_MAX = 4 * 3600;   // längre timer än så skickas inte, den förnyas i stället i god tid
+
 // Håller Shellyn i rätt läge. relay(path, on) gör anropet och lämnar reläets läge i on.
 struct ShellyCtl {
   int     known = -1;          // senast bekräftade läge, -1 = okänt
-  int32_t armed = 0;           // då stänger Shellyns egen timer av
+  int32_t armed = 0;           // avstängningen som timern är ställd för
+  int32_t expires = 0;         // då stänger Shellyns egen timer av
 
   bool    want(const Charger &c, bool autoOn, time_t now) const {
     return autoOn ? chargeWant(c.st, now) : c.st.manual ? c.st.manual == MANUAL_ON : known == 1;
@@ -34,9 +37,12 @@ struct ShellyCtl {
   int32_t offAt(const Charger &c, bool autoOn, time_t now) const {
     return autoOn && want(c, autoOn, now) ? chargeOff(c.st, now) : 0;
   }
+  bool    rearm(int32_t off, time_t now) const {
+    return off && (off != armed || (expires < off + 60 && expires - now < TIMER_MAX / 2));
+  }
   bool    pending(const Charger &c, bool autoOn, time_t now) const {
     int32_t off = offAt(c, autoOn, now);
-    return want(c, autoOn, now) != (known == 1) || (off && off != armed);
+    return want(c, autoOn, now) != (known == 1) || rearm(off, now);
   }
   template <class R>
   Shelly step(R relay, Charger &c, bool autoOn, time_t now) {
@@ -47,16 +53,18 @@ struct ShellyCtl {
     if (autoOn && on && known == 0 && !chargeWant(c.st, now)) chargeManual(c.st, true, now);
     if (!autoOn && !c.st.manual) known = on;      // utan automatik visas bara läget
     bool w = want(c, autoOn, now); int32_t off = offAt(c, autoOn, now);
-    if (on != w || (off && off != armed)) {
+    if (on != w || rearm(off, now)) {
       char path[48];
       // Timern gör att Shellyn stänger av själv om displayen eller wifi slutar fungera.
-      if (off) snprintf(path, sizeof path, "/relay/0?turn=on&timer=%ld", (long)(off - now + 60));
+      long timer = off - now + 60 < TIMER_MAX ? off - now + 60 : TIMER_MAX;
+      if (off) snprintf(path, sizeof path, "/relay/0?turn=on&timer=%ld", timer);
       else snprintf(path, sizeof path, "/relay/0?turn=%s", w ? "on" : "off");
       known = -1;                                 // kan ha gått fram även om svaret uteblir
       r = relay(path, on);
-      if (r == Shelly::Ok && on != w) r = Shelly::NoContact;
+      if (off && r == Shelly::Refused) r = relay("/relay/0?turn=on", on);   // hellre utan timer än ingen laddning
+      if (r == Shelly::Ok && on != w) r = Shelly::Refused;
       if (r != Shelly::Ok) return r;
-      armed = off;
+      armed = off; expires = now + timer;
     }
     known = c.on = on;
     if (!autoOn) c.st.manual = MANUAL_NONE;       // utfört

@@ -261,9 +261,12 @@ static void updateCar() {
   setText(lv_obj_get_child(eBtn, 0), want ? "Stoppa laddning" : "Starta laddning");
   select(eBtn, have);
   if (have) lv_obj_add_flag(eBtn, LV_OBJ_FLAG_CLICKABLE); else lv_obj_clear_flag(eBtn, LV_OBJ_FLAG_CLICKABLE);
-  bool warn = have && (c.schedule || c.link == Shelly::NoContact || c.link == Shelly::Password);
+  bool warn = have && (c.schedule || c.link == Shelly::NoContact || c.link == Shelly::Password || c.link == Shelly::Refused);
+  char err[40];
+  if (c.link == Shelly::Refused && c.code != 200) snprintf(err, sizeof err, "Shelly svarar med fel %d", c.code);
+  else snprintf(err, sizeof err, c.link == Shelly::Refused ? "Shelly slog inte om" : "Ingen kontakt med Shelly (%d)", c.code);
   setText(eStatus, !have ? "Ange Shellyns IP i mobilen" : c.link == Shelly::Password ? "Shellyn kräver lösenord" :
-                   c.link == Shelly::NoContact ? "Ingen kontakt med Shelly" : !ok ? "Ansluter till Shelly" :
+                   c.link == Shelly::NoContact || c.link == Shelly::Refused ? err : !ok ? "Ansluter till Shelly" :
                    c.schedule ? "Stäng av schemat i Shelly" : "Shelly ansluten");
   color(eStatus, warn ? LEVEL[2] : MUTED);
 }
