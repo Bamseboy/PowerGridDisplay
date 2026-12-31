@@ -358,6 +358,7 @@ void uiInit(const UiActions &a) {
   buildPrice(tile[0]); buildSolar(tile[1]); buildDays(tile[2]); buildSettings(tile[3]);
   for (int i = 0; i < PAGES; i++) dot[i] = box(s, W / 2 - 20 + i * 11, 311, 5, 5, GRIDLINE, 3);
   lv_obj_add_event_cb(tiles, onPage, LV_EVENT_VALUE_CHANGED, nullptr);
+  lv_obj_set_tile(tiles, tile[0], LV_ANIM_OFF);
   onPage(nullptr);
   buildPortal();
 }
