@@ -74,7 +74,7 @@ Displayen styr en Shelly som slår på och av laddaren. Den laddar de 5 billigas
 
 - **Knappen**: en manuell start gäller tills nästa laddpass tar slut, eller till kl. 06 om inget pass är kvar. Ett manuellt stopp gäller resten av passet.
 - **Shelly-appen**: en start därifrån räknas som en manuell start. Ett stopp under ett pass ångras av displayen, så använd knappen till det.
-- **Effekten** visas under PÅ/AV om Shellyn är en EM. Det är summan av dess mätkanaler.
+- **Effekten** visas under PÅ/AV om Shellyn är en EM. Laddaren ska sitta på den första mätkanalen.
 - **Planen** görs när morgondagens priser har kommit, och sparas så att den klarar en omstart. Saknas priserna laddar den kl. 01–06.
 - **Om displayen slutar fungera** stänger Shellyn av själv en minut efter passets slut, med sin inbyggda timer. Den startar däremot inte nästa pass. Timern är högst 4 timmar och förnyas under tiden, så ett längre pass kan ta slut i förtid.
 - Shellyn får inte kräva lösenord, och det är alltid kanal 0 som styrs.

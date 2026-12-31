@@ -99,7 +99,7 @@ int main(){
  assert(!parseManifest(J("3","9999999",sh).c_str(),mf)&&!parseManifest(J("3","100","abc").c_str(),mf)&&!parseManifest(J("x","100",sh).c_str(),mf)&&!parseManifest("404: Not Found",mf));
  if(FILE*f=fopen(getenv("APP_BIN")?:"","rb")){uint8_t h[64];assert(fread(h,1,64,f)==64&&isAppImage(h,64)&&!isAppImage(h,20));fclose(f);f=fopen(getenv("USB_BIN"),"rb");assert(f&&fread(h,1,64,f)==64&&!isAppImage(h,64));fclose(f);puts("filkoll");}
  assert(isTestBranch("main")&&isTestBranch("claude/project-thread-lsuh7a"));for(const char*x:{"","fb20fa38437d9912c53abffbd218cffa6adb4ea9","refs/pull/1/head","claude/","claude/../x","claude/a?b","claude/a b"})assert(!isTestBranch(x));
- float w=-1;assert(parsePower("{\"relays\":[{\"ison\":true}],\"emeters\":[{\"power\":0.00,\"reactive\":5.1,\"pf\":0.00,\"voltage\":231.8,\"is_valid\":true},{\"power\":-2712.55,\"reactive\":9.00}],\"x\":{\"power\":9}}",w)&&fabs(w-2712.55)<.01);
+ float w=-1;assert(parsePower("{\"relays\":[{\"ison\":true}],\"emeters\":[{\"power\":-2712.55,\"reactive\":5.1,\"pf\":0.00,\"voltage\":231.8,\"is_valid\":true},{\"power\":3.10,\"reactive\":9.00}],\"x\":{\"power\":9}}",w)&&fabs(w-2712.55)<.01);
  assert(!parsePower("{\"meters\":[{\"power\":1}]}",w)&&!parsePower("{\"emeters\":[]}",w)&&!parsePower("",w));
  lv_init();static lv_disp_draw_buf_t db;lv_disp_draw_buf_init(&db,buf,NULL,172*40);static lv_disp_drv_t dd;lv_disp_drv_init(&dd);dd.hor_res=172;dd.ver_res=320;dd.flush_cb=flush;dd.draw_buf=&db;lv_disp_drv_register(&dd);
  static lv_indev_drv_t id;lv_indev_drv_init(&id);id.type=LV_INDEV_TYPE_POINTER;id.read_cb=rd;lv_indev_drv_register(&id);
@@ -119,7 +119,7 @@ int main(){
  tap(66,57);assert(area==2);tap(120,125);assert(vat);tap(137,175);assert(bri==80);
  tap(86,270);assert(upd);
  {Charger k=m.charger;uiShowPage(1);uiUpdate(m,now+6*3600);shot("6bil_plan");tap(86,267);assert(chg==1);
- time_t t=chargeNextOn(m.charger.st,now+6*3600)+600;m.charger.on=true;m.charger.hasPower=true;m.charger.watt=3;uiUpdate(m,t);shot("6bil_full");m.charger.watt=2712;uiUpdate(m,t);shot("6bil_pa");tap(86,267);assert(chg==0);
+ time_t t=chargeNextOn(m.charger.st,now+6*3600)+600;m.charger.on=true;m.charger.hasPower=true;m.charger.watt=0;uiUpdate(m,t);shot("6bil_full");m.charger.watt=2712;uiUpdate(m,t);shot("6bil_pa");tap(86,267);assert(chg==0);
  m.charger=Charger();m.charger.link=Shelly::NoContact;m.nSlots=96;uiUpdate(m,now+11*3600);shot("6bil_reserv");
  m.charger.link=Shelly::Ok;m.charger.schedule=true;m.cfg.chargeAuto=false;uiUpdate(m,now);shot("6bil_man");m.cfg.chargeAuto=true;m.charger.link=Shelly::Refused;m.charger.code=400;uiUpdate(m,now);shot("6bil_fel");m.nSlots=192;m.charger=k;}
  uiGoHome();run(1000);uiUpdate(m,now+17*3600);shot("7neg");
