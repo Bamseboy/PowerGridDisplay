@@ -14,9 +14,10 @@ LV_FONT_DECLARE(font_b18);
 LV_FONT_DECLARE(font_b50);
 
 #define C(x) lv_color_hex(x)
-static const uint32_t LIGHT = 0xD3E5F4, DARK = 0x141824, PANEL = 0x222838, INK = 0x141828, BLUE = 0x2B5FC7,
-                      MUTED_ON_LIGHT = 0x4A5568, MUTED = 0x9AA6BC, CYAN = 0x56BDF0, BUTTON = 0x3D9FEC,
-                      GRIDLINE = 0x3A4358, WHITE = 0xF2F6FC;
+// Panelen visar mörka toner ljusare än en datorskärm, så de är valda extra mörka.
+static const uint32_t LIGHT = 0xD3E5F4, DARK = 0x05070D, PANEL = 0x161B28, INK = 0x000000, BLUE = 0x2B5FC7,
+                      MUTED_ON_LIGHT = 0x2A3344, MUTED = 0x9AA6BC, CYAN = 0x56BDF0, BUTTON = 0x7CC4FA,
+                      GRIDLINE = 0x2C3448, WHITE = 0xF2F6FC;
 static const uint32_t LEVEL[4] = {0x3D6BF0, 0xA9CDE8, 0xF2A03D, 0xD9553A};
 
 static const int W = 172, H = 320, PAGES = 4;
@@ -137,7 +138,7 @@ static void buildPrice(lv_obj_t *t) {
   text(t, 16, 163, 150, &font_b12, CYAN, LV_TEXT_ALIGN_LEFT, "NÄSTA 12 TIMMAR");
   makeChart(cNow, t, 178, 70);
   lv_obj_t *b = box(t, 18, 250, W - 36, 41, BUTTON, 8);
-  text(b, 0, 4, W - 36, &font_r10, INK, LV_TEXT_ALIGN_CENTER, "BÄSTA 2 TIMMAR");
+  text(b, 0, 3, W - 36, &font_b12, INK, LV_TEXT_ALIGN_CENTER, "BÄSTA 2 TIMMAR");
   pBest = text(b, 0, 17, W - 36, &font_b18, INK, LV_TEXT_ALIGN_CENTER);
   pStatus = text(t, 0, 294, W, &font_r10, MUTED, LV_TEXT_ALIGN_CENTER);
   pLamp = box(t, 0, 298, 5, 5, CYAN, 3);
