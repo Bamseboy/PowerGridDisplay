@@ -431,6 +431,8 @@ static void closePortal() {
 static void task(void *) {
   WiFi.persistent(false);
   WiFi.setSleep(false);                           // går på nätström: snabbare svar och färre tappade paket
+  WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);      // välj starkaste accesspunkten, inte den första som svarar
+  WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
   WiFi.setHostname("elpris");
   char ssid[33], pass[65];
   { Lock l; strlcpy(ssid, M.cfg.ssid, sizeof ssid); strlcpy(pass, M.cfg.pass, sizeof pass); }
