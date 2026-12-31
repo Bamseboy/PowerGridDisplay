@@ -99,6 +99,7 @@ static Fetch fetchDay(time_t day, uint8_t area) {
            tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, area);
   NetworkClientSecure tls;
   tls.setCACertBundle(CA_START, CA_END - CA_START);
+  tls.setHandshakeTimeout(12);                    // sekunder, annars 120
   HTTPClient http;
   http.setConnectTimeout(8000); http.setTimeout(8000);
   http.setUserAgent("PowerGridDisplay");
@@ -321,7 +322,7 @@ static void page() {
     "$('b').disabled=true;x.upload.onprogress=e=>$('s').textContent='Laddar upp '+Math.round(100*e.loaded/e.total)+' %';"
     "x.onload=()=>{$('s').textContent=x.responseText;$('b').disabled=false;if(x.status==200)localStorage.kod=$('k').value.trim()};"
     "x.onerror=()=>{$('s').textContent='Kontakten bröts. Försök igen.';$('b').disabled=false};x.send(d)}</script>");
-  h += String("<p><small>Version ") + FW_VERSION + F(". Priser från elprisetjustnu.se</small>");
+  h += String("<p><small>Version ") + FW_VERSION + ". Startade för " + millis() / 1000 + " s sedan. Wifi-signal " + WiFi.RSSI() + F(" dBm. Priser från elprisetjustnu.se</small>");
   web.send(200, "text/html; charset=utf-8", h);
 }
 static void save() {
@@ -429,6 +430,7 @@ static void closePortal() {
 
 static void task(void *) {
   WiFi.persistent(false);
+  WiFi.setSleep(false);                           // går på nätström: snabbare svar och färre tappade paket
   WiFi.setHostname("elpris");
   char ssid[33], pass[65];
   { Lock l; strlcpy(ssid, M.cfg.ssid, sizeof ssid); strlcpy(pass, M.cfg.pass, sizeof pass); }

@@ -18,14 +18,17 @@ extern "C" bool verifyRollbackLater() { return true; }
 
 void otaConfirm() { esp_ota_mark_app_valid_cancel_rollback(); }
 
-static bool open(HTTPClient &http, NetworkClientSecure &tls, const char *url) {
+// from > 0 fortsätter en avbruten hämtning därifrån.
+static bool open(HTTPClient &http, NetworkClientSecure &tls, const char *url, uint32_t from = 0) {
   tls.setCACertBundle(CA_START, CA_END - CA_START);
+  tls.setHandshakeTimeout(12);                    // sekunder, annars 120
   http.setConnectTimeout(8000); http.setTimeout(8000);
   http.setUserAgent("PowerGridDisplay");
   if (!http.begin(tls, url)) return false;
+  if (from) http.addHeader("Range", String("bytes=") + from + "-");
   int code = http.GET();
-  if (code != 200) Serial.printf("Uppdatering: HTTP %d\n", code);
-  return code == 200;
+  if (code != (from ? 206 : 200)) Serial.printf("Uppdatering: HTTP %d\n", code);
+  return code == (from ? 206 : 200);
 }
 
 OtaCheck otaCheck(Manifest &m, const char *branch) {
@@ -40,29 +43,37 @@ OtaCheck otaCheck(Manifest &m, const char *branch) {
 bool otaInstall(const Manifest &m, void (*progress)(int), const char *branch) {
   char url[192];
   snprintf(url, sizeof url, RELEASE_URL "%s/release/firmware-v%d.bin", branch, m.version);
-  NetworkClientSecure tls; HTTPClient http;
-  if (!open(http, tls, url) || http.getSize() != (int)m.size) return false;
-  if (!Update.begin(m.size)) return false;
+  if (!Update.begin(m.size)) { Serial.println("Uppdatering: kan inte skriva till minnet"); return false; }
 
   mbedtls_sha256_context sha;
   mbedtls_sha256_init(&sha);
   mbedtls_sha256_starts(&sha, 0);
   static uint8_t buf[4096];
-  NetworkClient *in = http.getStreamPtr();
-  uint32_t done = 0, last = millis();
+  uint32_t done = 0;
   bool ok = true;
-  while (ok && done < m.size) {
-    int n = in->read(buf, min((uint32_t)sizeof buf, m.size - done));
-    if (n > 0) {
-      mbedtls_sha256_update(&sha, buf, n);
-      ok = Update.write(buf, n) == (size_t)n;
-      done += n; last = millis();
-      progress(done * 100ULL / m.size);
-    } else {
-      if (millis() - last > 15000) ok = false;
-      delay(5);
+  // Wifi kan vara svajigt: bryts hämtningen fortsätter den där den var, tills sex försök i rad inte gett något.
+  for (int tries = 0; ok && done < m.size && tries < 6; tries++) {
+    if (tries) delay(1500);
+    NetworkClientSecure tls; HTTPClient http;
+    if (!open(http, tls, url, done)) continue;
+    if (http.getSize() != (int)(m.size - done)) { Serial.println("Uppdatering: fel storlek"); continue; }
+    NetworkClient *in = http.getStreamPtr();
+    uint32_t last = millis();
+    while (ok && done < m.size && millis() - last < 10000) {
+      int n = in->read(buf, min((uint32_t)sizeof buf, m.size - done));
+      if (n > 0) {
+        mbedtls_sha256_update(&sha, buf, n);
+        ok = Update.write(buf, n) == (size_t)n;
+        done += n; last = millis(); tries = 0;
+        progress(done * 100ULL / m.size);
+      } else {
+        if (!in->connected() && !in->available()) break;
+        delay(5);
+      }
     }
+    if (done < m.size) Serial.printf("Uppdatering: avbrott vid %lu av %lu byte\n", (unsigned long)done, (unsigned long)m.size);
   }
+  ok = ok && done == m.size;
   uint8_t d[32]; char hex[65];
   mbedtls_sha256_finish(&sha, d);
   mbedtls_sha256_free(&sha);
