@@ -4,6 +4,7 @@ GET /api/bil           inloggning och Hyundais senast sparade värde. Väcker in
 GET /api/bil?prova=1   provar bara om Hyundais inloggningssida svarar. Skickar inga uppgifter.
 
 Båda kräver rubriken X-Nyckel. Hemligheterna ligger som miljövariabler i Vercel.
+Med BIL_TEST=1 behövs ingen nyckel. Använd det bara medan Vercels inloggningsskydd är på för alla adresser.
 """
 import datetime as dt
 import hmac
@@ -66,7 +67,8 @@ def las():
 
 def svara(path, nyckel):
     ratt = os.environ.get("BIL_NYCKEL", "")
-    if not ratt or not hmac.compare_digest(nyckel.encode(), ratt.encode()):
+    ok = bool(ratt) and hmac.compare_digest(nyckel.encode(), ratt.encode())
+    if not ok and os.environ.get("BIL_TEST") != "1":
         return 401, {"fel": "nyckel"}
     start = time.monotonic()
     try:
