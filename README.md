@@ -12,6 +12,10 @@ Elprisdisplay för Waveshare ESP32-C6-Touch-LCD-1.47. Svep i sidled mellan sidor
 
 Efter en minut utan beröring går displayen tillbaka till sida 1.
 
+Samma sidor visas på `http://elpris.local`, med samma värden som på displayen. Knapparna fungerar också där, så alla på hemmanätet kan till exempel starta och stoppa billaddningen. Koden för uppladdning visas inte på webbsidan.
+
+![Sidorna på elpris.local, med påhittade värden](docs/webbsida.png)
+
 ## Installera
 
 Inget behöver kompileras.
