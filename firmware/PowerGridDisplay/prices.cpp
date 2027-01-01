@@ -69,6 +69,19 @@ int cheapest(const Slot *s, int from, int to, int len) {
   return best;
 }
 
+int bestDaytime(const Slot *s, int n, time_t now, bool *tomorrow) {
+  static const int LEN = 2 * 3600 / SLOT_SEC;
+  *tomorrow = now > dayStart(now, 1) - LEN * SLOT_SEC;
+  time_t day = dayStart(now, *tomorrow), end = dayStart(now, *tomorrow + 1);
+  struct tm tm; localtime_r(&day, &tm);
+  tm.tm_hour = 8; tm.tm_isdst = -1;            // via mktime, så att det stämmer när klockan ställs om
+  time_t begin = mktime(&tm);
+  int from = 0, to = 0;
+  while (from < n && (s[from].start < begin || s[from].start + SLOT_SEC <= now)) from++;
+  while (to < n && s[to].start < end) to++;
+  return cheapest(s, from, to, LEN);
+}
+
 Stats stats(const Slot *s, int from, int to) {
   Stats r = {0, 0, 0, 0};
   for (int i = from; i < to; i++) {

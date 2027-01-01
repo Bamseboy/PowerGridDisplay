@@ -93,6 +93,13 @@ int main(){
  assert(parsePrices("[{\"SEK_per",m.slots,96,MAX_SLOTS)==-1&&parsePrices("",m.slots,96,MAX_SLOTS)==-1&&parsePrices("<html>{}",m.slots,96,MAX_SLOTS)==-1);
  Slot h[8];assert(parsePrices("[{\"SEK_per_kWh\":-0.5,\"time_start\":\"2025-06-01T00:00:00+02:00\",\"time_end\":\"2025-06-01T01:00:00+02:00\"}]",h,0,8)==4&&h[3].sek==-0.5f);
  Slot c[12];for(int i=0;i<12;i++)c[i]={i*900,i==0?0.f:i<4?5.f:1.f};assert(cheapest(c,0,12,8)==4&&cheapest(c,0,7,8)==-1);
+ {static Slot s[192];time_t d=1798671600;for(int i=0;i<192;i++)s[i]={(int32_t)d+i*900,2.f};bool tm;auto at=[&](int q,float p){for(int i=q;i<q+8;i++)s[i].sek=p;};
+  at(8,0.1f);at(48,0.5f);at(72,0.8f);at(96+8,0.1f);at(96+60,0.3f); // natt, 12, 18, imorgon natt, imorgon 15
+  auto B=[&](int n,double h){return bestDaytime(s,n,d+(time_t)(h*3600),&tm);};
+  assert(B(192,3)==48&&!tm);assert(B(192,12)==48);assert(B(192,12.2)==48);          // natten räknas inte, pågående kvart gör det
+  assert(B(192,14)==72&&!tm);assert(B(192,20.1)==80&&!tm);assert(B(192,22)==88&&!tm); // passerat hoppas över, sista möjliga 22-24
+  assert(B(192,22.01)==96+60&&tm);assert(B(96,22.5)==-1&&tm);assert(B(0,12)==-1);
+  s[32].sek=s[33].sek=-9;assert(B(192,3)==32);}                                      // 08:00 är första starten
  assert(dayStart(1792879200+3600,1)-dayStart(1792879200+3600,0)==25*3600); // 25 okt 2026
  m.nSlots=96;Mock k;assert(sigenRead(k,m.sigen,[](int){}));auto&s=m.sigen;printf("grid %.1f soc %.1f pv %.1f ess %.1f load %.1f\n",s.grid,s.soc,s.pv,s.ess,s.load);
  assert(fabs(s.grid+5.3)<.01&&fabs(s.soc-78.3)<.01&&fabs(s.load-3.9)<.01&&s.hasPvToday&&!s.hasLoadToday);
@@ -134,7 +141,7 @@ int main(){
  area=0;chg=-1;upd=false;int b=m.cfg.brightness;assert(press(4,"SE3")&&area==3);assert(press(4,"Inkl.")&&vat);assert(press(4,"Exkl.")&&!vat);assert(press(4,"–")&&bri==b-10);uiUpdate(m,now+6*3600);assert(press(4,"+")&&bri==b+10);uiUpdate(m,now+6*3600);
  assert(press(4,"Installera version 3")&&upd);assert(press(1,"Starta laddning")&&chg==1);for(int k=-1;k<60;k++)assert(!uiPress(0,k,""));assert(!uiPress(5,0,"")&&!uiPress(-1,0,""));
  Model q=m;q.cfg.shellyIp[0]=0;uiUpdate(q,now);std::string p;uiSvg(1,p);assert(p.find("data-k")==p.npos);}
- uiGoHome();run(1000);uiUpdate(m,now+17*3600);shot("7neg");
+ uiGoHome();run(1000);uiUpdate(m,now+17*3600);shot("7neg");uiUpdate(m,now+14*3600);shot("7kvall");
  m.nSlots=96;uiUpdate(m,now+9*3600+1800);shot("8kort");
  Model e;e.net=Net::Connecting;uiUpdate(e,1000);shot("9tom");uiShowPage(1);shot("9tom2");
  puts("OK");}

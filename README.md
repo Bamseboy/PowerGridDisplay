@@ -4,7 +4,7 @@ Elprisdisplay för Waveshare ESP32-C6-Touch-LCD-1.47. Svep i sidled mellan sidor
 
 ![Skärmarna, ritade i simulatorn med påhittade värden](docs/skarmar.png)
 
-1. **Elpris nu**: spotpris per kvart, nästa 12 timmar och de billigaste 2 timmarna i följd
+1. **Elpris nu**: spotpris per kvart, nästa 12 timmar och de två billigaste timmarna i följd idag kl. 08–24 (efter kl. 22 visas morgondagens)
 2. **Elbilen**: laddarens läge, nattens valda timmar och en knapp för att starta eller stoppa
 3. **Sol och batteri**: solel, laddnivå, husets förbrukning och köpt eller såld el (Sigenergy)
 4. **Idag och imorgon**: timpriser med min, medel och max. Morgondagen kommer tidigast kl. 13

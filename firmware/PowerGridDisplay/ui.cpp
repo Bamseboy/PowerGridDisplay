@@ -10,6 +10,7 @@
 
 LV_FONT_DECLARE(font_r10);
 LV_FONT_DECLARE(font_r13);
+LV_FONT_DECLARE(font_b11);
 LV_FONT_DECLARE(font_b12);
 LV_FONT_DECLARE(font_b18);
 LV_FONT_DECLARE(font_b50);
@@ -132,7 +133,7 @@ static void makeChart(Chart &c, lv_obj_t *p, int y, int h) {
 }
 
 // ---------- sida 1: elpris nu ----------
-static lv_obj_t *pArea, *pPrice, *pVat, *pBest, *pStatus, *pLamp;
+static lv_obj_t *pArea, *pPrice, *pVat, *pBestT, *pBest, *pStatus, *pLamp;
 
 static void buildPrice(lv_obj_t *t) {
   box(t, 0, 0, W, 158, LIGHT);
@@ -143,9 +144,9 @@ static void buildPrice(lv_obj_t *t) {
   pVat = text(t, 0, 130, W, &font_r13, MUTED_ON_LIGHT, LV_TEXT_ALIGN_CENTER);
   text(t, 16, 163, 150, &font_b12, CYAN, LV_TEXT_ALIGN_LEFT, "NÄSTA 12 TIMMAR");
   makeChart(cNow, t, 178, 70);
-  lv_obj_t *b = box(t, 18, 250, W - 36, 41, BUTTON, 8);
-  text(b, 0, 3, W - 36, &font_b12, INK, LV_TEXT_ALIGN_CENTER, "BÄSTA 2 TIMMAR");
-  pBest = text(b, 0, 17, W - 36, &font_b18, INK, LV_TEXT_ALIGN_CENTER);
+  lv_obj_t *b = box(t, 8, 250, W - 16, 41, BUTTON, 8);
+  pBestT = text(b, 0, 4, W - 16, &font_b11, INK, LV_TEXT_ALIGN_CENTER);
+  pBest = text(b, 0, 17, W - 16, &font_b18, INK, LV_TEXT_ALIGN_CENTER);
   pStatus = text(t, 0, 294, W, &font_r10, MUTED, LV_TEXT_ALIGN_CENTER);
   pLamp = box(t, 0, 298, 5, 5, CYAN, 3);
 }
@@ -167,7 +168,9 @@ static void updatePrice() {
   for (int k = 0; k < 3; k++) hhmm(cNow.xl[k], start + k * 6 * 3600);
   lv_obj_invalidate(cNow.o);
 
-  int best = i < 0 ? -1 : cheapest(M.slots, i, to, 8);
+  bool tomorrow;
+  int best = bestDaytime(M.slots, M.nSlots, NOW, &tomorrow);
+  setText(pBestT, tomorrow ? "Bästa timmarna imorgon" : "Två bästa timmarna idag");
   if (best < 0) setText(pBest, "–");
   else {
     char f[6], t[6]; hhmm(f, M.slots[best].start); hhmm(t, M.slots[best].start + 8 * SLOT_SEC);
@@ -486,7 +489,7 @@ static void svgRect(std::string &o, int x, int y, int w, int h, int r, lv_color_
 }
 static void svgText(std::string &o, int x, int y, int w, const lv_font_t *f, lv_color_t c, lv_text_align_t al, const char *s, int lineSpace = 0) {
   static const struct { const lv_font_t *f; int size, weight; } FONTS[] = {
-    {&font_r10, 10, 500}, {&font_r13, 13, 500}, {&font_b12, 12, 700}, {&font_b18, 18, 700}, {&font_b44, 44, 700}, {&font_b50, 50, 700}};
+    {&font_r10, 10, 500}, {&font_r13, 13, 500}, {&font_b11, 11, 700}, {&font_b12, 12, 700}, {&font_b18, 18, 700}, {&font_b44, 44, 700}, {&font_b50, 50, 700}};
   int size = 13, weight = 500;
   for (auto &k : FONTS) if (k.f == f) { size = k.size; weight = k.weight; }
   const char *anchor = al == LV_TEXT_ALIGN_CENTER ? "middle" : al == LV_TEXT_ALIGN_RIGHT ? "end" : "start";
