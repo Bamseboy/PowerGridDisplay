@@ -33,6 +33,7 @@ static volatile bool pricesDirty = true, sigenDirty = true, otaTap = false, char
 static bool restartSoon;
 static bool portalOpen;
 void (*netScreen)(int, std::string &);
+bool (*netPress)(int, int, const char *);
 static uint32_t restartAt;
 
 struct Lock { Lock() { xSemaphoreTake(mtx, portMAX_DELAY); } ~Lock() { xSemaphoreGive(mtx); } };
@@ -309,6 +310,16 @@ static void screens() {
   sendScreens();
   web.sendContent("");
 }
+static void press() {
+  // Det egna huvudfältet och kollen av Origin gör att andra webbplatser inte kan trycka åt dig.
+  String origin = web.header("Origin");
+  if (web.header("X-Elpris") != "1" || (origin.length() && origin != "http://" + web.hostHeader())) { web.send(403, "text/plain", "Nej"); return; }
+  if (!web.hasArg("sida") || !web.hasArg("knapp") || !netPress ||
+      !netPress(web.arg("sida").toInt(), web.arg("knapp").toInt(), web.arg("text").c_str())) {
+    web.send(409, "text/plain; charset=utf-8", "Knappen hann ändras. Titta igen och försök en gång till."); return;
+  }
+  screens();                                      // svaret visar det nya läget direkt
+}
 static void webfont(const uint8_t *p, size_t n) {
   web.sendHeader("Cache-Control", "max-age=31536000");
   web.send_P(200, "font/woff2", (const char *)p, n);
@@ -321,7 +332,7 @@ static void page() {
     "input[type=checkbox]{display:inline;width:auto;margin-right:.5rem}button{font:inherit;font-weight:700;width:100%;padding:.8rem;border:0;border-radius:.5rem;background:#3d9fec}small{font-weight:400}"
     "@font-face{font-family:M;font-weight:500;src:url(/m500.woff2)}@font-face{font-family:M;font-weight:700;src:url(/m700.woff2)}"
     "#d{display:flex;gap:.8rem;overflow-x:auto;scroll-snap-type:x mandatory;width:min(100vw,80rem);box-sizing:border-box;margin-left:calc(50% - min(50vw,40rem));padding:0 1rem .8rem}"
-    "#d svg{flex:1 0 14rem;min-width:0;max-width:17rem;border-radius:.8rem;scroll-snap-align:center;font-family:M,Montserrat,sans-serif}#d text{white-space:pre}"
+    "#d svg{flex:1 0 14rem;min-width:0;max-width:17rem;border-radius:.8rem;scroll-snap-align:center;font-family:M,Montserrat,sans-serif}#d text{white-space:pre}#d .k{cursor:pointer;-webkit-tap-highlight-color:transparent}#d .k:hover{opacity:.85}#d .k:active,#d .k.p{opacity:.5}"
     "#d svg:first-child{margin-left:auto}#d svg:last-child{margin-right:auto}</style>"
     "<h1>Elprisdisplay</h1>");
   web.sendHeader("Cache-Control", "no-store");
@@ -331,9 +342,20 @@ static void page() {
   if (!portalOpen) {                              // vid första starten finns inget att visa än
     web.sendContent("<div id=d tabindex=0 aria-label='Displayens sidor'>");
     sendScreens();
-    web.sendContent(F("</div><p><small>Samma sidor som på displayen, uppdateras var femte sekund. Knapparna fungerar bara på displayen.</small></p><script>setInterval(async()=>{if(document.hidden)return;try{const r=await fetch('/skarmar');if(!r.ok)return;"
-      "const t=document.createElement('template');t.innerHTML=await r.text();const d=document.getElementById('d').children,n=t.content.children;"
-      "if(n.length==d.length)for(let i=0;i<n.length;i++)if(d[i].innerHTML!=n[i].innerHTML)d[i].innerHTML=n[i].innerHTML}catch(e){}},5000)</script>"));
+    web.sendContent(F("</div><p><small>Samma sidor som på displayen, uppdateras var femte sekund. Knapparna gör samma sak som där.</small></p><p id=m role=status></p><script>"
+      "const d=document.getElementById('d'),m=document.getElementById('m');let down=0,busy=0;"
+      "function show(h){const t=document.createElement('template');t.innerHTML=h;const n=t.content.children,o=d.children;if(n.length!=o.length)return;"
+      "for(let i=0;i<n.length;i++)if(o[i].innerHTML!=n[i].innerHTML){const f=o[i].contains(document.activeElement)&&document.activeElement.dataset.k;"
+      "o[i].innerHTML=n[i].innerHTML;if(f)o[i].querySelector(`[data-k='${f}']`)?.focus({preventScroll:true})}}"
+      "async function load(){if(document.hidden||down||busy)return;try{const r=await fetch('/skarmar'),h=await r.text();if(r.ok&&!down&&!busy)show(h)}catch(e){}}"
+      "async function press(k){if(busy)return;busy=1;m.textContent='';k.classList.add('p');try{"
+      "const r=await fetch('/tryck',{method:'POST',headers:{'X-Elpris':'1'},body:new URLSearchParams({sida:[...d.children].indexOf(k.closest('svg')),knapp:k.dataset.k,text:k.textContent})});"
+      "if(r.ok)show(await r.text());else m.textContent=await r.text()}catch(e){m.textContent='Ingen kontakt med displayen. Titta efter om trycket gick fram.'}"
+      "k.classList.remove('p');busy=0;setTimeout(load,1500)}"
+      "d.onclick=e=>{const k=e.target.closest('.k');if(k)press(k)};"
+      "d.onkeydown=e=>{const k=e.target.closest('.k');if(k&&(e.key=='Enter'||e.key==' ')){e.preventDefault();press(k)}};"
+      "d.onpointerdown=()=>{down=1};onpointerup=onpointercancel=()=>setTimeout(()=>{down=0});"
+      "setInterval(load,5000)</script>"));
   }
   h = F("<h2>Inställningar</h2><form method=post action=/save>");
   h += field("Wifi (2,4 GHz)", "ssid", esc(c.ssid), "list=nets maxlength=32 required autocapitalize=none");
@@ -483,6 +505,7 @@ static void task(void *) {
   configTzTime(TZ_SE, "se.pool.ntp.org", "pool.ntp.org", "time.google.com");
   web.on("/", HTTP_GET, page);
   web.on("/skarmar", HTTP_GET, screens);
+  web.on("/tryck", HTTP_POST, press);
   web.on("/m500.woff2", HTTP_GET, [] { webfont(FONT_500, sizeof FONT_500); });
   web.on("/m700.woff2", HTTP_GET, [] { webfont(FONT_700, sizeof FONT_700); });
   web.on("/save", HTTP_POST, save);

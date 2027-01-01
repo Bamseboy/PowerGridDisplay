@@ -129,6 +129,11 @@ int main(){
  for(int i=0;i<UI_PAGES;i++){std::string p;uiSvg(i,p);most=std::max(most,p.size());}printf("svg %zu byte, största sidan %zu\n",s.size(),most);
  FILE*f=fopen("skarmar.html","w");fputs(s.c_str(),f);fclose(f);
  for(int i=0;i<UI_PAGES;i++){uiShowPage(i);shot(("w"+std::to_string(i)).c_str());}}
+ // knapparna från webbsidan: rätt knapp, men bara om texten stämmer
+ {uiShowPage(0);auto press=[&](int pg,const char*t){std::string p;uiSvg(pg,p);size_t e=p.find(std::string(">")+t+"</text></g>");assert(e!=p.npos);int k=atoi(p.c_str()+p.rfind("data-k='",e)+8);assert(!uiPress(pg,k,"fel"));return uiPress(pg,k,t);};
+ area=0;chg=-1;upd=false;int b=m.cfg.brightness;assert(press(4,"SE3")&&area==3);assert(press(4,"Inkl.")&&vat);assert(press(4,"Exkl.")&&!vat);assert(press(4,"–")&&bri==b-10);uiUpdate(m,now+6*3600);assert(press(4,"+")&&bri==b+10);uiUpdate(m,now+6*3600);
+ assert(press(4,"Installera version 3")&&upd);assert(press(1,"Starta laddning")&&chg==1);for(int k=-1;k<60;k++)assert(!uiPress(0,k,""));assert(!uiPress(5,0,"")&&!uiPress(-1,0,""));
+ Model q=m;q.cfg.shellyIp[0]=0;uiUpdate(q,now);std::string p;uiSvg(1,p);assert(p.find("data-k")==p.npos);}
  uiGoHome();run(1000);uiUpdate(m,now+17*3600);shot("7neg");
  m.nSlots=96;uiUpdate(m,now+9*3600+1800);shot("8kort");
  Model e;e.net=Net::Connecting;uiUpdate(e,1000);shot("9tom");uiShowPage(1);shot("9tom2");

@@ -504,12 +504,14 @@ static void svgText(std::string &o, int x, int y, int w, const lv_font_t *f, lv_
     o += "</text>";
   }
 }
-static void svgTree(std::string &o, lv_obj_t *p, int ox, int oy) {
+static void svgTree(std::string &o, lv_obj_t *p, int ox, int oy, bool top = true) {
   for (uint32_t i = 0; i < lv_obj_get_child_cnt(p); i++) {
     lv_obj_t *k = lv_obj_get_child(p, i);
     if (lv_obj_has_flag(k, LV_OBJ_FLAG_HIDDEN)) continue;
     lv_area_t a; lv_obj_get_coords(k, &a);
     int x = a.x1 - ox, y = a.y1 - oy, w = lv_area_get_width(&a), h = lv_area_get_height(&a);
+    bool key = top && lv_obj_has_flag(k, LV_OBJ_FLAG_CLICKABLE);     // knapp: webbsidan skickar numret och texten till uiPress
+    if (key) { char b[56]; snprintf(b, sizeof b, "<g class=k data-k='%d' role=button tabindex=0>", (int)i); o += b; }
     const Chart *chart = nullptr;
     for (const Chart *c : {&cNow, &cNight, &cDay[0], &cDay[1]}) if (c->o == k) chart = c;
     if (chart) paintChart(*chart, x, y, [&](int x, int y, int w, int h, lv_color_t c) { svgRect(o, x, y, w, h, 0, c); },
@@ -522,7 +524,8 @@ static void svgTree(std::string &o, lv_obj_t *p, int ox, int oy) {
               lv_obj_get_style_text_line_space(k, 0));
     } else if (w > 0 && h > 0 && lv_obj_get_style_bg_opa(k, 0) > LV_OPA_50)
       svgRect(o, x, y, w, h, lv_obj_get_style_radius(k, 0), lv_obj_get_style_bg_color(k, 0));
-    svgTree(o, k, ox, oy);
+    svgTree(o, k, ox, oy, false);
+    if (key) o += "</g>";
   }
 }
 void uiSvg(int page, std::string &o) {
@@ -535,4 +538,12 @@ void uiSvg(int page, std::string &o) {
   svgTree(o, tile[page], a.x1, a.y1);
   for (int i = 0; i < PAGES; i++) svgRect(o, (W - PAGES * 11 + 6) / 2 + i * 11, 311, 5, 5, 3, C(i == page ? WHITE : GRIDLINE));
   o += "</svg>";
+}
+bool uiPress(int page, int key, const char *label) {
+  if (page < 0 || page >= PAGES || !tiles || key < 0 || key >= (int)lv_obj_get_child_cnt(tile[page])) return false;
+  lv_obj_t *b = lv_obj_get_child(tile[page], key);
+  if (!lv_obj_has_flag(b, LV_OBJ_FLAG_CLICKABLE) || lv_obj_has_flag(b, LV_OBJ_FLAG_HIDDEN)) return false;
+  if (strcmp(lv_label_get_text(lv_obj_get_child(b, 0)), label)) return false;   // knappen har hunnit byta betydelse
+  lv_event_send(b, LV_EVENT_CLICKED, nullptr);
+  return true;
 }

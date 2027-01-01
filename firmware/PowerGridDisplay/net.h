@@ -11,3 +11,4 @@ void netSetBrightness(uint8_t percent);
 void netCharge(bool on);         // starta eller stoppa laddningen för hand
 void netUpdate();                // leta efter ny version, eller installera den som hittats
 extern void (*netScreen)(int page, std::string &svg);   // ritar en av skärmens sidor till webbsidan, trådsäkert
+extern bool (*netPress)(int page, int key, const char *label);  // trycker på en knapp åt webbsidan, trådsäkert

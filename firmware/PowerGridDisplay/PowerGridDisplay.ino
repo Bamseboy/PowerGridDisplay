@@ -55,6 +55,10 @@ void setup() {
   uiInit(a);
   uiMtx = xSemaphoreCreateMutex();
   netScreen = [](int page, std::string &svg) { xSemaphoreTake(uiMtx, portMAX_DELAY); uiSvg(page, svg); xSemaphoreGive(uiMtx); };
+  netPress = [](int page, int key, const char *label) {
+    xSemaphoreTake(uiMtx, portMAX_DELAY); bool ok = uiPress(page, key, label); xSemaphoreGive(uiMtx);
+    return ok;
+  };
 }
 
 void loop() {
