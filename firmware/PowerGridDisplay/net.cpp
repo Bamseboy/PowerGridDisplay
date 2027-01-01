@@ -6,6 +6,7 @@
 #include "ui.h"
 #include "version.h"
 #include "webfont.h"
+#include "icon.h"
 #include <Arduino.h>
 #include <DNSServer.h>
 #include <ESPmDNS.h>
@@ -320,14 +321,15 @@ static void press() {
   }
   screens();                                      // svaret visar det nya läget direkt
 }
-static void webfont(const uint8_t *p, size_t n) {
+static void asset(const char *type, const void *p, size_t n) {
   web.sendHeader("Cache-Control", "max-age=31536000");
-  web.send_P(200, "font/woff2", (const char *)p, n);
+  web.send_P(200, type, (const char *)p, n);
 }
 static void page() {
   Config c; { Lock l; c = M.cfg; }
   String h = F("<!doctype html><html lang=sv><meta charset=utf-8><meta name=viewport content='width=device-width'>"
-    "<title>Elprisdisplay</title><style>body{font:16px system-ui;max-width:26rem;margin:1.5rem auto;padding:0 1rem;background:#eef4fa;color:#141828}"
+    "<title>Elprisdisplay</title><link rel=icon href=/ikon.png sizes=32x32 type=image/png><link rel=icon href=/ikon.svg sizes=any type=image/svg+xml>"
+    "<link rel=apple-touch-icon href=/apple-touch-icon.png><style>body{font:16px system-ui;max-width:26rem;margin:1.5rem auto;padding:0 1rem;background:#eef4fa;color:#141828}"
     "label{display:block;margin:.9rem 0;font-weight:600}input,select{display:block;width:100%;box-sizing:border-box;font:inherit;padding:.6rem;margin-top:.3rem;border:1px solid #9ab;border-radius:.5rem}"
     "input[type=checkbox]{display:inline;width:auto;margin-right:.5rem}button{font:inherit;font-weight:700;width:100%;padding:.8rem;border:0;border-radius:.5rem;background:#3d9fec}small{font-weight:400}"
     "@font-face{font-family:M;font-weight:500;src:url(/m500.woff2)}@font-face{font-family:M;font-weight:700;src:url(/m700.woff2)}"
@@ -506,8 +508,12 @@ static void task(void *) {
   web.on("/", HTTP_GET, page);
   web.on("/skarmar", HTTP_GET, screens);
   web.on("/tryck", HTTP_POST, press);
-  web.on("/m500.woff2", HTTP_GET, [] { webfont(FONT_500, sizeof FONT_500); });
-  web.on("/m700.woff2", HTTP_GET, [] { webfont(FONT_700, sizeof FONT_700); });
+  web.on("/m500.woff2", HTTP_GET, [] { asset("font/woff2", FONT_500, sizeof FONT_500); });
+  web.on("/m700.woff2", HTTP_GET, [] { asset("font/woff2", FONT_700, sizeof FONT_700); });
+  web.on("/ikon.svg", HTTP_GET, [] { asset("image/svg+xml", ICON_SVG, sizeof ICON_SVG - 1); });
+  web.on("/ikon.png", HTTP_GET, [] { asset("image/png", ICON_32, sizeof ICON_32); });
+  web.on("/favicon.ico", HTTP_GET, [] { asset("image/png", ICON_32, sizeof ICON_32); });
+  web.on("/apple-touch-icon.png", HTTP_GET, [] { asset("image/png", ICON_180, sizeof ICON_180); });
   web.on("/save", HTTP_POST, save);
   web.on("/upload", HTTP_POST, uploadDone, uploadPart);
   web.on("/install", HTTP_POST, installTest);
