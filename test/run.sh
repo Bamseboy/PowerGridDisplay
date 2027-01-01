@@ -16,7 +16,7 @@ g++ $F -Wall -fsanitize=address,undefined "$here/sim.cpp" "$src/ui.cpp" "$src/pr
 APP_BIN=$(ls "$here"/../release/firmware-v*.bin) USB_BIN="$here/../release/PowerGridDisplay.bin" ./sim
 python3 - <<'P'
 from PIL import Image; import glob
-fs = sorted(glob.glob('*.ppm')); im = Image.new('RGB', (6*360, 3*660), '#777')
+fs = sorted(glob.glob('[0-9]*.ppm')); im = Image.new('RGB', (6*360, 3*660), '#777')
 for i, f in enumerate(fs): im.paste(Image.open(f).resize((344, 640), 0), (i % 6*360+8, i//6*660+10))
 im.save('all.png')
 P

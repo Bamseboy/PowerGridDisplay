@@ -22,7 +22,7 @@ static const uint32_t LIGHT = 0xD3E5F4, DARK = 0x05070D, PANEL = 0x161B28, INK =
                       GRIDLINE = 0x2C3448, UNPICKED = 0x465069, WHITE = 0xF2F6FC;
 static const uint32_t LEVEL[4] = {0x3D6BF0, 0xA9CDE8, 0xF2A03D, 0xD9553A};
 
-static const int W = 172, H = 320, PAGES = 5;
+static const int W = 172, H = 320, PAGES = UI_PAGES;
 
 static Model M;
 static time_t NOW;
@@ -72,11 +72,10 @@ struct Chart {
 static Chart cNow, cDay[2], cNight;
 static const int PLOT_X = 24, PLOT_W = 144;
 
-static void drawChart(lv_event_t *e) {
-  Chart &c = *(Chart *)lv_event_get_user_data(e);
-  lv_draw_ctx_t *d = lv_event_get_draw_ctx(e);
-  lv_area_t a; lv_obj_get_coords(c.o, &a);
-  int plotH = lv_obj_get_height(c.o) - 21, top = a.y1 + 6;
+// rect(x, y, b, h, färg) och label(x, y, b, justering, text) ritar, så att skärmen och webbsidan får samma diagram.
+template <class R, class L>
+static void paintChart(const Chart &c, int x0, int y1, R rect, L label) {
+  int plotH = lv_obj_get_height(c.o) - 21, top = y1 + 6, px = x0 + PLOT_X;
   float lo = 0, hi = 0, vlo = 0, vhi = 0; bool any = false;
   for (int i = 0; i < c.n; i++) if (c.has[i]) {
     if (!any || c.v[i] < vlo) vlo = c.v[i];
@@ -93,32 +92,36 @@ static void drawChart(lv_event_t *e) {
   float span = (t1 - t0) * step;
   auto Y = [&](float v) { return top + (int)lroundf((t1 * step - v) / span * plotH); };
 
-  lv_draw_label_dsc_t ld; lv_draw_label_dsc_init(&ld);
-  ld.font = &font_r10; ld.color = C(MUTED);
-  lv_draw_rect_dsc_t rd; lv_draw_rect_dsc_init(&rd);
   for (int t = t0; t <= t1; t++) {
     int y = Y(t * step);
-    rd.bg_color = C(GRIDLINE);
-    lv_area_t r = {(lv_coord_t)(a.x1 + PLOT_X), (lv_coord_t)y, (lv_coord_t)(a.x1 + PLOT_X + PLOT_W - 1), (lv_coord_t)y};
-    lv_draw_rect(d, &rd, &r);
+    rect(px, y, PLOT_W, 1, C(GRIDLINE));
     char b[12]; num(b, sizeof b, t * step, t == 0 ? 0 : step < 0.1f ? 2 : step < 1 ? 1 : 0);
-    ld.align = LV_TEXT_ALIGN_RIGHT;
-    lv_area_t l = {a.x1, (lv_coord_t)(y - 6), (lv_coord_t)(a.x1 + PLOT_X - 4), (lv_coord_t)(y + 6)};
-    lv_draw_label(d, &ld, &l, b, NULL);
+    label(x0, y - 6, PLOT_X - 3, LV_TEXT_ALIGN_RIGHT, b);
   }
   int y0 = Y(0);
   for (int i = 0; i < c.n; i++) if (c.has[i]) {
-    int y = Y(c.v[i]), x = a.x1 + PLOT_X + i * c.pitch;
+    int y = Y(c.v[i]);
     if (y == y0) y--;                                   // nollpris syns som en tunn linje
-    rd.bg_color = i == c.mark ? C(WHITE) : c.pick >= 0 ? C(c.pick >> i & 1 ? BUTTON : UNPICKED) : C(LEVEL[level(c.v[i], vlo, vhi)]);
-    lv_area_t r = {(lv_coord_t)x, (lv_coord_t)LV_MIN(y, y0 + 1), (lv_coord_t)(x + c.barW - 1), (lv_coord_t)LV_MAX(y, y0 - 1)};
+    int a = LV_MIN(y, y0 + 1), z = LV_MAX(y, y0 - 1);
+    rect(px + i * c.pitch, a, c.barW, z - a + 1,
+         i == c.mark ? C(WHITE) : c.pick >= 0 ? C(c.pick >> i & 1 ? BUTTON : UNPICKED) : C(LEVEL[level(c.v[i], vlo, vhi)]));
+  }
+  static const lv_text_align_t AL[3] = {LV_TEXT_ALIGN_LEFT, LV_TEXT_ALIGN_CENTER, LV_TEXT_ALIGN_RIGHT};
+  for (int i = 0; i < 3; i++) label(px, top + plotH + 3, PLOT_W, AL[i], c.xl[i]);
+}
+static void drawChart(lv_event_t *e) {
+  Chart &c = *(Chart *)lv_event_get_user_data(e);
+  lv_draw_ctx_t *d = lv_event_get_draw_ctx(e);
+  lv_area_t a; lv_obj_get_coords(c.o, &a);
+  paintChart(c, a.x1, a.y1, [&](int x, int y, int w, int h, lv_color_t col) {
+    lv_draw_rect_dsc_t rd; lv_draw_rect_dsc_init(&rd); rd.bg_color = col;
+    lv_area_t r = {(lv_coord_t)x, (lv_coord_t)y, (lv_coord_t)(x + w - 1), (lv_coord_t)(y + h - 1)};
     lv_draw_rect(d, &rd, &r);
-  }
-  for (int i = 0; i < 3; i++) {
-    ld.align = i == 0 ? LV_TEXT_ALIGN_LEFT : i == 1 ? LV_TEXT_ALIGN_CENTER : LV_TEXT_ALIGN_RIGHT;
-    lv_area_t l = {(lv_coord_t)(a.x1 + PLOT_X), (lv_coord_t)(top + plotH + 3), (lv_coord_t)(a.x1 + PLOT_X + PLOT_W - 1), (lv_coord_t)(top + plotH + 15)};
-    lv_draw_label(d, &ld, &l, c.xl[i], NULL);
-  }
+  }, [&](int x, int y, int w, lv_text_align_t al, const char *s) {
+    lv_draw_label_dsc_t ld; lv_draw_label_dsc_init(&ld); ld.font = &font_r10; ld.color = C(MUTED); ld.align = al;
+    lv_area_t r = {(lv_coord_t)x, (lv_coord_t)y, (lv_coord_t)(x + w - 1), (lv_coord_t)(y + 12)};
+    lv_draw_label(d, &ld, &r, s, NULL);
+  });
 }
 static void makeChart(Chart &c, lv_obj_t *p, int y, int h) {
   c.o = lv_obj_create(p);
@@ -470,4 +473,66 @@ void uiInit(const UiActions &a) {
 void uiUpdate(const Model &m, time_t now) {
   M = m; NOW = now;
   updatePrice(); updateCar(); updateSolar(); updateDays(); updateSettings(); updatePortal();
+}
+
+// ---------- samma sidor som SVG, till webbsidan ----------
+// Läser av det som redan är uppritat, så en ändring av en sida syns automatiskt på båda ställena.
+static void svgRect(std::string &o, int x, int y, int w, int h, int r, lv_color_t c) {
+  char b[112]; r = LV_MIN(r, LV_MIN(w, h) / 2);
+  int n = snprintf(b, sizeof b, "<rect x='%d' y='%d' width='%d' height='%d'", x, y, w, h);
+  if (r > 0) n += snprintf(b + n, sizeof b - n, " rx='%d'", r);
+  snprintf(b + n, sizeof b - n, " fill='#%06x'/>", (unsigned)(lv_color_to32(c) & 0xFFFFFF));
+  o += b;
+}
+static void svgText(std::string &o, int x, int y, int w, const lv_font_t *f, lv_color_t c, lv_text_align_t al, const char *s, int lineSpace = 0) {
+  static const struct { const lv_font_t *f; int size, weight; } FONTS[] = {
+    {&font_r10, 10, 500}, {&font_r13, 13, 500}, {&font_b12, 12, 700}, {&font_b18, 18, 700}, {&font_b44, 44, 700}, {&font_b50, 50, 700}};
+  int size = 13, weight = 500;
+  for (auto &k : FONTS) if (k.f == f) { size = k.size; weight = k.weight; }
+  const char *anchor = al == LV_TEXT_ALIGN_CENTER ? "middle" : al == LV_TEXT_ALIGN_RIGHT ? "end" : "start";
+  if (al == LV_TEXT_ALIGN_CENTER) x += w / 2; else if (al == LV_TEXT_ALIGN_RIGHT) x += w;
+  for (y += f->line_height - f->base_line; *s; y += f->line_height + lineSpace) {
+    uint32_t n = _lv_txt_get_next_line(s, f, 0, w, NULL, LV_TEXT_FLAG_NONE);   // bryter raden där skärmen gör det
+    if (!n) break;
+    char b[144];
+    snprintf(b, sizeof b, "<text x='%d' y='%d' font-size='%d' font-weight='%d' text-anchor='%s' fill='#%06x'>",
+             x, y, size, weight, anchor, (unsigned)(lv_color_to32(c) & 0xFFFFFF));
+    o += b;
+    for (const char *e = s + n; s < e; s++) switch (*s) {
+      case '&': o += "&amp;"; break; case '<': o += "&lt;"; break; case '\n': case '\r': break; default: o += *s;
+    }
+    o += "</text>";
+  }
+}
+static void svgTree(std::string &o, lv_obj_t *p, int ox, int oy) {
+  for (uint32_t i = 0; i < lv_obj_get_child_cnt(p); i++) {
+    lv_obj_t *k = lv_obj_get_child(p, i);
+    if (lv_obj_has_flag(k, LV_OBJ_FLAG_HIDDEN)) continue;
+    lv_area_t a; lv_obj_get_coords(k, &a);
+    int x = a.x1 - ox, y = a.y1 - oy, w = lv_area_get_width(&a), h = lv_area_get_height(&a);
+    const Chart *chart = nullptr;
+    for (const Chart *c : {&cNow, &cNight, &cDay[0], &cDay[1]}) if (c->o == k) chart = c;
+    if (chart) paintChart(*chart, x, y, [&](int x, int y, int w, int h, lv_color_t c) { svgRect(o, x, y, w, h, 0, c); },
+      [&](int x, int y, int w, lv_text_align_t al, const char *s) { svgText(o, x, y, w, &font_r10, C(MUTED), al, s); });
+    else if (lv_obj_check_type(k, &lv_label_class)) {
+      char b[24]; const char *s = lv_label_get_text(k);
+      // Koden skyddar uppladdning av firmware och får bara gå att läsa på själva displayen.
+      if (k == uVer) { snprintf(b, sizeof b, "Version %d", FW_VERSION); s = b; }
+      svgText(o, x, y, w, lv_obj_get_style_text_font(k, 0), lv_obj_get_style_text_color(k, 0), lv_obj_get_style_text_align(k, 0), s,
+              lv_obj_get_style_text_line_space(k, 0));
+    } else if (w > 0 && h > 0 && lv_obj_get_style_bg_opa(k, 0) > LV_OPA_50)
+      svgRect(o, x, y, w, h, lv_obj_get_style_radius(k, 0), lv_obj_get_style_bg_color(k, 0));
+    svgTree(o, k, ox, oy);
+  }
+}
+void uiSvg(int page, std::string &o) {
+  static const char *NAMES[PAGES] = {"Elpris nu", "Elbilen", "Sol och batteri", "Idag och imorgon", "Inställningar"};
+  if (page < 0 || page >= PAGES || !tiles) return;
+  lv_obj_update_layout(tiles);
+  lv_area_t a; lv_obj_get_coords(tile[page], &a);
+  o += "<svg viewBox='0 0 172 320' role=img aria-label='"; o += NAMES[page]; o += "'>";
+  svgRect(o, 0, 0, W, H, 0, C(DARK));
+  svgTree(o, tile[page], a.x1, a.y1);
+  for (int i = 0; i < PAGES; i++) svgRect(o, (W - PAGES * 11 + 6) / 2 + i * 11, 311, 5, 5, 3, C(i == page ? WHITE : GRIDLINE));
+  o += "</svg>";
 }

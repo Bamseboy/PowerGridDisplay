@@ -9,6 +9,7 @@ static const uint32_t HOME_AFTER = 60000;   // tillbaka till prissidan efter en 
 
 static Model model;
 static lv_color_t buf[LCD_W * 40];
+static SemaphoreHandle_t uiMtx;             // LVGL används av loop() och av webbsidan
 
 static void flush(lv_disp_drv_t *d, const lv_area_t *a, lv_color_t *px) {
   boardDraw(a->x1, a->y1, a->x2, a->y2, (const uint8_t *)px);
@@ -52,14 +53,18 @@ void setup() {
   a.charge = [](bool v) { netCharge(v); refresh(); };
   a.update = [] { netUpdate(); refresh(); };
   uiInit(a);
+  uiMtx = xSemaphoreCreateMutex();
+  netScreen = [](int page, std::string &svg) { xSemaphoreTake(uiMtx, portMAX_DELAY); uiSvg(page, svg); xSemaphoreGive(uiMtx); };
 }
 
 void loop() {
   static uint32_t tick = millis(), drawn = 0;
   uint32_t now = millis();
+  xSemaphoreTake(uiMtx, portMAX_DELAY);
   lv_tick_inc(now - tick); tick = now;
   if (!drawn || now - drawn >= 1000) { drawn = now; refresh(); }
   if (lv_disp_get_inactive_time(nullptr) > HOME_AFTER) uiGoHome();
   lv_timer_handler();
+  xSemaphoreGive(uiMtx);
   delay(5);
 }

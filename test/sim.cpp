@@ -82,6 +82,8 @@ static void testCharge(){
  v=k.settle(Shelly::NoContact,v);assert(v==Shelly::NoContact&&k.waitMs()==5000);for(int i=0;i<20;i++)v=k.settle(Shelly::NoContact,v);assert(k.waitMs()==30000);
  v=k.settle(Shelly::Ok,v);assert(v==Shelly::Ok&&k.waitMs()==10000);assert(k.settle(Shelly::Refused,v)==Shelly::Refused);
  puts("laddning");}
+// Sidorna som webbsidan visar. Koden för uppladdning får inte finnas med.
+static std::string svgs(const Model&m){std::string s;for(int i=0;i<UI_PAGES;i++)uiSvg(i,s);assert(s.find(m.apPass)==std::string::npos);return s;}
 int main(){
  setenv("TZ","CET-1CEST,M3.5.0,M10.5.0/3",1);tzset();
  testCharge();
@@ -122,6 +124,11 @@ int main(){
  time_t t=chargeNextOn(m.charger.st,now+6*3600)+600;m.charger.on=true;m.charger.hasPower=true;m.charger.watt=0;uiUpdate(m,t);shot("6bil_full");m.charger.watt=2712;uiUpdate(m,t);shot("6bil_pa");tap(86,267);assert(chg==0);
  m.charger=Charger();m.charger.link=Shelly::NoContact;m.nSlots=96;uiUpdate(m,now+11*3600);shot("6bil_reserv");
  m.charger.link=Shelly::Ok;m.charger.schedule=true;m.cfg.chargeAuto=false;uiUpdate(m,now);shot("6bil_man");m.cfg.chargeAuto=true;m.charger.link=Shelly::Refused;m.charger.code=400;uiUpdate(m,now);shot("6bil_fel");m.nSlots=192;m.charger=k;}
+ uiUpdate(m,now+6*3600);{std::string s=svgs(m);size_t n=0,most=0;for(size_t p=0;(p=s.find("<svg",p))!=s.npos;p++)n++;assert(n==UI_PAGES);
+ for(const char*x:{"kr/kWh","LADDAR I NATT","SOLCELLER","IMORGON","Version "})assert(s.find(x)!=s.npos);
+ for(int i=0;i<UI_PAGES;i++){std::string p;uiSvg(i,p);most=std::max(most,p.size());}printf("svg %zu byte, största sidan %zu\n",s.size(),most);
+ FILE*f=fopen("skarmar.html","w");fputs(s.c_str(),f);fclose(f);
+ for(int i=0;i<UI_PAGES;i++){uiShowPage(i);shot(("w"+std::to_string(i)).c_str());}}
  uiGoHome();run(1000);uiUpdate(m,now+17*3600);shot("7neg");
  m.nSlots=96;uiUpdate(m,now+9*3600+1800);shot("8kort");
  Model e;e.net=Net::Connecting;uiUpdate(e,1000);shot("9tom");uiShowPage(1);shot("9tom2");
